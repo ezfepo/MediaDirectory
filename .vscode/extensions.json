@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "ms-dotnettools.csdevkit",
+    "ms-dotnettools.csharp",
+    "ms-vscode.powershell",
+    "editorconfig.editorconfig",
+    "anthropic.claude-code",
+    "github.vscode-pull-request-github"
+  ]
+}
