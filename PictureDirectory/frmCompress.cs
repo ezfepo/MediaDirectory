@@ -38,6 +38,7 @@ internal sealed class frmCompress : Form
     private readonly Button _btnCompress = new() { Text = "Compress checked", AutoSize = true, Enabled = false };
     private readonly Button _btnCancel = new() { Text = "Cancel", AutoSize = true, Enabled = false };
     private readonly Label _lblTotals = new() { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(6) };
+    private readonly Label _lblSpace = new() { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(6, 0, 6, 6) };
     private readonly Label _lblStatus = new() { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, Padding = new Padding(6, 0, 0, 0) };
     private readonly ProgressBar _progress = new() { Dock = DockStyle.Bottom, Height = 14 };
 
@@ -64,7 +65,9 @@ internal sealed class frmCompress : Form
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(3) };
         actions.Controls.AddRange([_btnCheckAll, _btnUncheckAll, _btnCheckSelected, _btnCompress, _btnCancel]);
 
-        Controls.AddRange([_grid, top, _lblTotals, actions, _lblStatus, _progress]);
+        _lblSpace.Font = new Font(Font, FontStyle.Bold);
+        Controls.AddRange([_grid, top, _lblTotals, _lblSpace, actions, _lblStatus, _progress]);
+        Activated += (_, _) => UpdateTotals(); // free space may have changed, e.g. after deleting _originals
 
         _btnSelect.Click += (_, _) => SelectFolder();
         _btnScan.Click += async (_, _) => await ScanAsync();
@@ -235,7 +238,48 @@ internal sealed class frmCompress : Form
         _lblTotals.Text =
             $"Checked: {selected.Count} videos, {Gigabytes(size)} → about {Gigabytes(estimated)} (saves {Gigabytes(size - estimated)}).   " +
             $"All candidates would save about {Gigabytes(possible)}.";
+        UpdateSpace(selected);
         _btnCompress.Enabled = selected.Count > 0 && _cancellation is null;
+    }
+
+    /// <summary>Space the checked videos need against what the scanned folder's drive has free.</summary>
+    private void UpdateSpace(List<VideoInfo> selected)
+    {
+        if (FreeSpace() is not { } free)
+        {
+            _lblSpace.Text = "Free disk space: unknown for this folder.";
+            _lblSpace.ForeColor = SystemColors.ControlText;
+            return;
+        }
+
+        string drive = Path.GetPathRoot(_scannedRoot)!;
+        if (selected.Count == 0)
+        {
+            _lblSpace.Text = $"Free on {drive} {Gigabytes(free)}. Check videos to see the space they need.";
+            _lblSpace.ForeColor = SystemColors.ControlText;
+            return;
+        }
+
+        long required = VideoCompressor.RequiredSpace(selected);
+        bool enough = free >= required;
+        _lblSpace.Text =
+            $"Space needed: about {Gigabytes(required)}.   Free on {drive} {Gigabytes(free)}.   " +
+            (enough
+                ? $"ENOUGH: about {Gigabytes(free - selected.Sum(v => v.EstimatedSize))} will remain free."
+                : $"NOT ENOUGH: {Gigabytes(required - free)} short. Check fewer videos or free some space.");
+        _lblSpace.ForeColor = enough ? Color.DarkGreen : Color.Firebrick;
+    }
+
+    private long? FreeSpace()
+    {
+        try
+        {
+            return new DriveInfo(Path.GetPathRoot(_scannedRoot)!).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            return null; // e.g. a network path, which has no drive letter
+        }
     }
 
     private async Task CompressAsync()
@@ -251,6 +295,11 @@ internal sealed class frmCompress : Form
             $"Compress {selected.Count} videos?{Environment.NewLine}{Environment.NewLine}" +
             $"Each original is moved to {VideoCompressor.OriginalsFolder} inside {_scannedRoot} and the smaller copy takes its place. " +
             "Nothing is deleted: disk space is freed only when you delete that folder yourself.";
+        if (FreeSpace() is { } free && free < VideoCompressor.RequiredSpace(selected))
+        {
+            question += $"{Environment.NewLine}{Environment.NewLine}There is probably not enough free space for all of them: " +
+                        "videos that no longer fit will be left as they are.";
+        }
         if (MessageBox.Show(this, question, Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
         {
             return;

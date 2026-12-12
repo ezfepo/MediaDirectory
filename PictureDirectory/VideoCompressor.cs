@@ -53,6 +53,9 @@ internal static class VideoCompressor
     private const string TempMarker = ".compressing";
     private const int AudioKbps = 128;
 
+    /// <summary>Free space that must be left over besides what a copy is expected to take.</summary>
+    private const long SpareBytes = 500_000_000;
+
     /// <summary>A video is only worth re-encoding if it is expected to lose at least this share of its size.</summary>
     private const double MinimumSavingShare = 0.25;
 
@@ -83,6 +86,13 @@ internal static class VideoCompressor
 
         return (int)(mbps1080 * 1000 * factor);
     }
+
+    /// <summary>
+    /// Free space needed to compress a batch: every copy stays on disk next to its original (which is
+    /// only moved), plus room for the largest copy to turn out twice its estimate, plus a spare.
+    /// </summary>
+    public static long RequiredSpace(IReadOnlyCollection<VideoInfo> videos) =>
+        videos.Count == 0 ? 0 : videos.Sum(v => v.EstimatedSize) + videos.Max(v => v.EstimatedSize) + SpareBytes;
 
     public static bool IsToolAvailable()
     {
@@ -199,7 +209,7 @@ internal static class VideoCompressor
         }
 
         var drive = new DriveInfo(System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(source))!);
-        if (drive.AvailableFreeSpace < video.EstimatedSize * 2 + 500_000_000L)
+        if (drive.AvailableFreeSpace < RequiredSpace([video]))
         {
             throw new IOException("not enough free disk space");
         }

@@ -44,7 +44,8 @@ Order: duplicates → classifier → doubtful → date folder.
 
 **Compress videos...** opens a second window: pick a folder, **Scan**, and every video is listed with its
 resolution, duration, size, current Mbps, the target for its size and the estimated saving. Check rows (or
-**Check all candidates**) and press **Compress checked**. Videos are re-encoded to H.265 with the Intel
+**Check all candidates**) and press **Compress checked**. While you check videos, the window shows the
+space the copies need, the free space on that drive and whether it is enough. Videos are re-encoded to H.265 with the Intel
 hardware encoder when available (`libx265` otherwise, much slower).
 
 - The target is 6 Mbps for 1080p (adjustable), 3 for 720p, 1.8 below that, 10 for 1440p, 16 for 4K, and
