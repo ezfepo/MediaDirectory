@@ -58,7 +58,7 @@ hardware encoder when available (`libx265` otherwise, much slower).
 ## Requirements
 
 - Windows 10 (1809) or later
-- [.NET 8 SDK](https://dotnet.microsoft.com/download) (or later) to build and run
+- [.NET 10 SDK](https://dotnet.microsoft.com/download) (or later) to build and run
 - `ffmpeg` and `ffprobe` on the PATH, only for compressing videos (`winget install Gyan.FFmpeg`)
 
 ## Build & run
@@ -91,7 +91,8 @@ Progress (and the final summary) is written to `_picturedirectory-progress.txt` 
 
 ## Notes
 
-- This is a personal utility, kept intentionally small — there's no test suite or CI.
+- This is a personal utility, kept intentionally small — there's no test suite or CI. `.claude/skills/smoke-test/smoke-test.ps1` runs a quick
+  end-to-end check of the sorting on temporary files.
 - Files are **moved**, not copied. Consider backing up the folder first if you're trying
   it out on files you can't afford to lose.
 

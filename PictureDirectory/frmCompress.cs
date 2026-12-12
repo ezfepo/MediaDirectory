@@ -14,8 +14,12 @@ internal sealed class frmCompress : Form
     private readonly CheckBox _chkSubfolders = new() { Text = "Include subfolders", Checked = true, AutoSize = true };
     private readonly NumericUpDown _numMbps = new()
     {
-        Minimum = 2, Maximum = 20, DecimalPlaces = 1, Increment = 0.5m,
-        Value = (decimal)VideoCompressor.DefaultMbps, Width = 60,
+        Minimum = 2,
+        Maximum = 20,
+        DecimalPlaces = 1,
+        Increment = 0.5m,
+        Value = (decimal)VideoCompressor.DefaultMbps,
+        Width = 60,
     };
     private readonly Button _btnScan = new() { Text = "Scan", AutoSize = true };
     private readonly DataGridView _grid = new()

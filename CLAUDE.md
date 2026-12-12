@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-PictureDirectory is a small Windows desktop utility (WinForms, .NET 8) with a single
+PictureDirectory is a small Windows desktop utility (WinForms, .NET 10) with a single
 window: pick a folder, click Process, and every photo/video directly inside that folder
 gets moved into a `yyyy-MM-dd` subfolder based on the earliest date it can determine for
 that file (EXIF metadata, WhatsApp-style filename, or file timestamps — whichever is
@@ -13,7 +13,7 @@ earliest). It does not recurse into subdirectories.
 ## Structure
 
 - `PictureDirectory.slnx` — solution file (modern XML-based `.slnx` format, not `.sln`).
-- `PictureDirectory/PictureDirectory.csproj` — SDK-style project, `net8.0-windows`, WinForms.
+- `PictureDirectory/PictureDirectory.csproj` — SDK-style project, `net10.0-windows`, WinForms.
 - `PictureDirectory/Program.cs` — entry point. With arguments (`--dir`, `--library`, `--group-by-month`,
   `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_picturedirectory-progress.txt`.
 - `PictureDirectory/frmMain.cs` / `frmMain.Designer.cs` / `frmMain.resx` — the single form (UI only).
@@ -23,7 +23,7 @@ earliest). It does not recurse into subdirectories.
   stored as `_hash-cache.tsv` in the library root (re-read and merged on save).
 - `SuspicionRules.cs` — cheap heuristics that send files to `_review`. A WhatsApp name is neutral;
   no-EXIF and low-resolution only count together, on non-WhatsApp images.
-- `ContentClassifier.cs` — Windows FaceDetector + OCR (WinRT, hence the `net8.0-windows10.0.19041.0` TFM).
+- `ContentClassifier.cs` — Windows FaceDetector + OCR (WinRT, hence the `net10.0-windows10.0.19041.0` TFM).
   Text rules (OCR meme/flyer and the 20–59 character grey zone) skip images with camera EXIF.
   Faceless images with 20–59 OCR characters go to `_review`; faceless phone-screen-shaped images go to
   `_memes_and_flyers` when landscape and to `_review` when portrait.
@@ -36,6 +36,12 @@ earliest). It does not recurse into subdirectories.
 
 There are no other projects, no tests, and no CI configuration.
 
+## Claude Code setup (`.claude/`)
+
+- `smoke-test` skill: builds and runs the headless mode on temporary files. Run it after changing the pipeline.
+- `file-safety-reviewer` agent: reviews changes to code that moves or re-encodes the user's files.
+- A hook formats whitespace in each edited `.cs` file (designer files excluded).
+
 ## Build & run
 
 ```sh
@@ -43,7 +49,7 @@ dotnet build PictureDirectory.slnx
 dotnet run --project PictureDirectory/PictureDirectory.csproj
 ```
 
-Requires the .NET 8 SDK (or later) with Windows Desktop workload, since this is a WinForms
+Requires the .NET 10 SDK (or later) with Windows Desktop workload, since this is a WinForms
 app and only runs on Windows.
 
 ## Date resolution logic (MediaOrganizer.cs)
