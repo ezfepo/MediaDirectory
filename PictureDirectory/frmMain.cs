@@ -1,20 +1,18 @@
-using System.Globalization;
-using MetadataExtractor.Formats.Exif;
-using MetadataDirectory = MetadataExtractor.Directory;
-
 namespace PictureDirectory;
 
 public partial class frmMain : Form
 {
-    private static readonly string[] SupportedExtensions =
-    [
-        ".3gp", ".mp4", ".mov", ".png", ".jpg", ".jpeg"
-    ];
+    private const string DefaultLibrary = @"D:\Pictures";
+
+    private static readonly string LibrarySettingPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PictureDirectory", "library.txt");
 
     public frmMain()
     {
         InitializeComponent();
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        txtLibrary.Text = LoadLibraryPath();
     }
 
     private void btnSelect_Click(object sender, EventArgs e)
@@ -22,6 +20,14 @@ public partial class frmMain : Form
         if (fbdMain.ShowDialog() == DialogResult.OK)
         {
             txtDirectory.Text = fbdMain.SelectedPath;
+        }
+    }
+
+    private void btnLibrary_Click(object sender, EventArgs e)
+    {
+        if (fbdMain.ShowDialog() == DialogResult.OK)
+        {
+            txtLibrary.Text = fbdMain.SelectedPath;
         }
     }
 
@@ -36,148 +42,106 @@ public partial class frmMain : Form
             return;
         }
 
-        btnProcess.Enabled = false;
-        btnSelect.Enabled = false;
-        Cursor = Cursors.WaitCursor;
+        string library = txtLibrary.Text.Trim();
+        if (chkDuplicates.Checked && library.Length > 0 && !Directory.Exists(library))
+        {
+            MessageBox.Show(this, "The library folder does not exist.", "PictureDirectory",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
+        SaveLibraryPath(library);
+
+        var options = new OrganizeOptions(directory, library, chkDuplicates.Checked, chkReview.Checked, chkClassifier.Checked, chkGroupByMonth.Checked);
+        var progress = new Progress<string>(message => lblStatus.Text = message);
+
+        SetBusy(true);
         try
         {
-            int processed = await Task.Run(() => OrganizeFiles(directory));
-            MessageBox.Show(this, $"Processed {processed} file(s).", "PictureDirectory",
+            OrganizeSummary summary = await Task.Run(() => MediaOrganizer.RunAsync(options, progress));
+            lblStatus.Text = "Done.";
+            MessageBox.Show(this, BuildSummaryText(summary), "PictureDirectory",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            lblStatus.Text = "Error.";
+            MessageBox.Show(this, ex.Message, "PictureDirectory", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
-            Cursor = Cursors.Default;
-            btnProcess.Enabled = true;
-            btnSelect.Enabled = true;
+            SetBusy(false);
         }
     }
 
-    private static int OrganizeFiles(string directory)
+    private void SetBusy(bool busy)
     {
-        int processedCount = 0;
-
-        foreach (string filePath in Directory.GetFiles(directory))
-        {
-            string extension = Path.GetExtension(filePath).ToLowerInvariant();
-            if (!SupportedExtensions.Contains(extension))
-            {
-                continue;
-            }
-
-            try
-            {
-                if (MoveFileToDateDirectory(directory, filePath))
-                {
-                    processedCount++;
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Trace.WriteLine($"Failed to process '{filePath}': {ex.Message}");
-            }
-        }
-
-        return processedCount;
+        Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
+        btnProcess.Enabled = btnSelect.Enabled = btnLibrary.Enabled = !busy;
+        chkDuplicates.Enabled = chkReview.Enabled = chkClassifier.Enabled = chkGroupByMonth.Enabled = !busy;
     }
 
-    private static bool MoveFileToDateDirectory(string rootDirectory, string filePath)
+    private static string BuildSummaryText(OrganizeSummary s)
     {
-        string fileName = Path.GetFileName(filePath);
-        DateTime earliestDate = GetEarliestDate(filePath, fileName);
+        List<string> lines =
+        [
+            $"Moved to day folders: {s.Dated}",
+            $"Exact duplicates → {MediaOrganizer.DuplicatesFolder}: {s.Duplicates}",
+            $"Memes, flyers and screenshots → {MediaOrganizer.ClassifiedFolder}: {s.Classified}",
+            $"Doubtful → {MediaOrganizer.ReviewFolder}: {s.Review}",
+        ];
 
-        string targetDirectory = Path.Combine(rootDirectory, earliestDate.ToString("yyyy-MM-dd"));
-        Directory.CreateDirectory(targetDirectory);
-
-        string destinationPath = Path.Combine(targetDirectory, fileName);
-        if (File.Exists(destinationPath))
+        if (s.LeftInPlace > 0)
         {
-            return false;
+            lines.Add($"Left in place (a file with that name already existed): {s.LeftInPlace}");
         }
 
-        File.Move(filePath, destinationPath);
-        return true;
+        if (s.Failed > 0)
+        {
+            lines.Add($"Errors: {s.Failed}");
+        }
+
+        if (s.LibraryFiles > 0)
+        {
+            lines.Add($"Library files compared: {s.LibraryFiles}");
+        }
+
+        if (s.ClassifierUnavailable)
+        {
+            lines.Add("");
+            lines.Add("The content classifier is not available on this Windows install (face detection or OCR), so it was skipped.");
+        }
+
+        lines.Add("");
+        lines.Add($"Per-file details in {MediaOrganizer.LogFileName}.");
+        return string.Join(Environment.NewLine, lines);
     }
 
-    private static DateTime GetEarliestDate(string filePath, string fileName)
-    {
-        DateTime earliest = DateTime.Today;
-
-        earliest = Min(earliest, File.GetCreationTime(filePath));
-        earliest = Min(earliest, File.GetLastAccessTime(filePath));
-        earliest = Min(earliest, File.GetLastWriteTime(filePath));
-
-        DateTime? exifDate = TryGetExifDate(filePath);
-        if (exifDate.HasValue)
-        {
-            earliest = Min(earliest, exifDate.Value);
-        }
-
-        DateTime? whatsappDate = TryGetWhatsappDate(fileName);
-        if (whatsappDate.HasValue)
-        {
-            earliest = Min(earliest, whatsappDate.Value);
-        }
-
-        return earliest;
-    }
-
-    private static DateTime? TryGetExifDate(string filePath)
+    private static string LoadLibraryPath()
     {
         try
         {
-            IReadOnlyList<MetadataDirectory> directories = MetadataExtractor.ImageMetadataReader.ReadMetadata(filePath);
-            ExifSubIfdDirectory? exifSubIfd = directories.OfType<ExifSubIfdDirectory>().FirstOrDefault();
-            object? dateTimeValue = exifSubIfd?.GetObject(ExifDirectoryBase.TagDateTimeOriginal);
-
-            if (dateTimeValue is null)
+            if (File.Exists(LibrarySettingPath))
             {
-                return null;
-            }
-
-            string dateText = dateTimeValue.ToString() ?? string.Empty;
-            if (dateText.Length < 10)
-            {
-                return null;
-            }
-
-            if (DateTime.TryParseExact(dateText[..10], "yyyy:MM:dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out DateTime parsed))
-            {
-                return parsed;
+                return File.ReadAllText(LibrarySettingPath).Trim();
             }
         }
-        catch (Exception ex) when (ex is MetadataExtractor.ImageProcessingException or IOException)
+        catch (IOException)
         {
-            // No readable metadata (e.g. video files, corrupt/unsupported images) - fall back to file timestamps.
         }
 
-        return null;
+        return Directory.Exists(DefaultLibrary) ? DefaultLibrary : string.Empty;
     }
 
-    private static DateTime? TryGetWhatsappDate(string fileName)
+    private static void SaveLibraryPath(string path)
     {
-        if (!fileName.StartsWith("IMG-", StringComparison.Ordinal) &&
-            !fileName.StartsWith("VID_", StringComparison.Ordinal) &&
-            !fileName.StartsWith("VID-", StringComparison.Ordinal))
+        try
         {
-            return null;
+            Directory.CreateDirectory(Path.GetDirectoryName(LibrarySettingPath)!);
+            File.WriteAllText(LibrarySettingPath, path);
         }
-
-        if (fileName.Length < 12)
+        catch (IOException)
         {
-            return null;
         }
-
-        if (DateTime.TryParseExact(fileName.Substring(4, 8), "yyyyMMdd", CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out DateTime parsed))
-        {
-            return parsed;
-        }
-
-        return null;
     }
-
-    private static DateTime Min(DateTime a, DateTime b) => a < b ? a : b;
 }
