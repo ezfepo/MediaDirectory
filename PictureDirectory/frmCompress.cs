@@ -21,6 +21,7 @@ internal sealed class frmCompress : Form
         Value = (decimal)VideoCompressor.DefaultMbps,
         Width = 60,
     };
+    private readonly CheckBox _chkFast = new() { Text = "Fast mode (quicker, slightly lower quality)", AutoSize = true };
     private readonly Button _btnScan = new() { Text = "Scan", AutoSize = true };
     private readonly DataGridView _grid = new()
     {
@@ -63,7 +64,7 @@ internal sealed class frmCompress : Form
         top.Controls.AddRange([_btnSelect, _txtFolder, _chkSubfolders, lblMbps, _numMbps, _btnScan]);
 
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(3) };
-        actions.Controls.AddRange([_btnCheckAll, _btnUncheckAll, _btnCheckSelected, _btnCompress, _btnCancel]);
+        actions.Controls.AddRange([_btnCheckAll, _btnUncheckAll, _btnCheckSelected, _chkFast, _btnCompress, _btnCancel]);
 
         _lblSpace.Font = new Font(Font, FontStyle.Bold);
         Controls.AddRange([_grid, top, _lblTotals, _lblSpace, actions, _lblStatus, _progress]);
@@ -307,6 +308,7 @@ internal sealed class frmCompress : Form
 
         // Record compressed originals where the duplicate check will read them.
         string library = _libraryRoot.Length > 0 && Directory.Exists(_libraryRoot) ? Path.GetFullPath(_libraryRoot) : _scannedRoot;
+        bool fast = _chkFast.Checked;
         int done = 0;
         long saved = 0;
         List<string> failures = [];
@@ -321,7 +323,7 @@ internal sealed class frmCompress : Form
             {
                 token.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(video.Path);
-                _lblStatus.Text = $"Compressing {done + failures.Count + 1} of {selected.Count} ({encoder}): {name}";
+                _lblStatus.Text = $"Compressing {done + failures.Count + 1} of {selected.Count} ({encoder}{(fast ? ", fast" : "")}): {name}";
                 double before = finished;
                 var progress = new Progress<double>(share =>
                     _progress.Value = (int)Math.Clamp((before + share * video.Seconds) / total * 100, 0, 100));
@@ -329,7 +331,7 @@ internal sealed class frmCompress : Form
                 try
                 {
                     var (_, size) = await Task.Run(
-                        () => VideoCompressor.CompressAsync(video, _scannedRoot, library, encoder, progress, token), token);
+                        () => VideoCompressor.CompressAsync(video, _scannedRoot, library, encoder, fast, progress, token), token);
                     saved += video.Size - size;
                     done++;
                     MarkDone(video, size);
@@ -399,7 +401,7 @@ internal sealed class frmCompress : Form
     private void SetBusy(bool busy)
     {
         _btnSelect.Enabled = _btnScan.Enabled = _txtFolder.Enabled = _numMbps.Enabled = _chkSubfolders.Enabled = !busy;
-        _btnCheckAll.Enabled = _btnUncheckAll.Enabled = _btnCheckSelected.Enabled = _grid.Enabled = !busy;
+        _btnCheckAll.Enabled = _btnUncheckAll.Enabled = _btnCheckSelected.Enabled = _grid.Enabled = _chkFast.Enabled = !busy;
         _btnCancel.Enabled = busy;
         _btnCompress.Enabled = !busy && _table.Columns.Count > 0 && CheckedVideos().Count > 0;
     }

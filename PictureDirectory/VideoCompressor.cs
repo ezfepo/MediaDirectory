@@ -194,7 +194,7 @@ internal static class VideoCompressor
     /// Throws, leaving the original where it was, if the result does not check out.
     /// </summary>
     public static async Task<(string Path, long Size)> CompressAsync(
-        VideoInfo video, string root, string listRoot, string encoder, IProgress<double>? progress, CancellationToken token)
+        VideoInfo video, string root, string listRoot, string encoder, bool fast, IProgress<double>? progress, CancellationToken token)
     {
         string source = video.Path;
         string folder = System.IO.Path.GetDirectoryName(source)!;
@@ -221,7 +221,7 @@ internal static class VideoCompressor
 
         try
         {
-            await EncodeAsync(video, tempPath, encoder, progress, token);
+            await EncodeAsync(video, tempPath, encoder, fast, progress, token);
 
             VideoInfo result = await ProbeAsync(tempPath, DefaultMbps, token);
             if (result.State == VideoState.Unreadable ||
@@ -260,15 +260,32 @@ internal static class VideoCompressor
         }
         finally
         {
-            if (File.Exists(tempPath))
+            await DeleteTemporaryAsync(tempPath); // our own partial or rejected output
+        }
+    }
+
+    /// <summary>
+    /// Deletes a temporary copy, waiting a little for a just-killed ffmpeg to let go of it (the process
+    /// on the PATH can be a launcher whose child takes a moment longer to exit). A file that stays
+    /// locked is left behind; scans ignore it.
+    /// </summary>
+    private static async Task DeleteTemporaryAsync(string path)
+    {
+        for (int attempt = 1; attempt <= 20 && File.Exists(path); attempt++)
+        {
+            try
             {
-                File.Delete(tempPath); // our own partial or rejected output
+                File.Delete(path);
+            }
+            catch (IOException)
+            {
+                await Task.Delay(250);
             }
         }
     }
 
     private static async Task EncodeAsync(
-        VideoInfo video, string output, string encoder, IProgress<double>? progress, CancellationToken token)
+        VideoInfo video, string output, string encoder, bool fast, IProgress<double>? progress, CancellationToken token)
     {
         // Phone videos often declare a frame rate far above the real one (slow motion: 120 vs 30).
         // The encoder budgets bits per declared frame, so compensate or it gets a fraction of the target.
@@ -282,7 +299,7 @@ internal static class VideoCompressor
             "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", video.Path,
             "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
             "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-c:v", encoder, "-preset", encoder == "hevc_qsv" ? "slow" : "medium",
+            "-c:v", encoder, "-preset", fast ? "veryfast" : encoder == "hevc_qsv" ? "slow" : "medium",
             "-b:v", $"{kbps}k", "-maxrate", $"{kbps * 5 / 3}k", "-bufsize", $"{kbps * 2}k",
             "-pix_fmt", encoder == "hevc_qsv" ? "nv12" : "yuv420p",
             "-fps_mode", "passthrough",
@@ -359,11 +376,20 @@ internal static class VideoCompressor
     private static async Task<string> ReadOutputAsync(string tool, IEnumerable<string> arguments, CancellationToken token)
     {
         using Process process = Start(tool, arguments);
-        Task<string> output = process.StandardOutput.ReadToEndAsync(token);
-        Task<string> errors = process.StandardError.ReadToEndAsync(token);
-        await Task.WhenAll(output, errors);
-        await process.WaitForExitAsync(token);
-        return await output;
+        try
+        {
+            Task<string> output = process.StandardOutput.ReadToEndAsync(token);
+            Task<string> errors = process.StandardError.ReadToEndAsync(token);
+            await Task.WhenAll(output, errors);
+            await process.WaitForExitAsync(token);
+            return await output;
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(); // otherwise it still holds the file open
+            throw;
+        }
     }
 
     private static string Text(JsonElement element, string property) =>
