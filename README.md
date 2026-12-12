@@ -40,10 +40,26 @@ decision is appended to `_picturedirectory-log.csv` (file, destination, reason).
 
 Order: duplicates → classifier → doubtful → date folder.
 
+## Compressing videos
+
+**Compress videos...** opens a second window: pick a folder, **Scan**, and every video is listed with its
+resolution, duration, size, current Mbps, the target for its size and the estimated saving. Check rows (or
+**Check all candidates**) and press **Compress checked**. Videos are re-encoded to H.265 with the Intel
+hardware encoder when available (`libx265` otherwise, much slower).
+
+- The target is 6 Mbps for 1080p (adjustable), 3 for 720p, 1.8 below that, 10 for 1440p, 16 for 4K, and
+  50% more for real high-frame-rate video. Videos that would shrink by less than 25% and HDR videos are skipped.
+- Each original is moved to `_originals` inside the scanned folder and the copy takes its place with the same
+  file timestamps (`.avi`, `.mpg` and `.3gp` become `.mp4`). The copy is rejected if its duration or audio
+  does not match, or if it is not smaller. Space is freed only when you delete `_originals` yourself.
+- The size and SHA-256 of each original go to `_compressed-originals.tsv` in the Library folder, so importing
+  the same original again is still reported as a duplicate.
+
 ## Requirements
 
 - Windows 10 (1809) or later
 - [.NET 8 SDK](https://dotnet.microsoft.com/download) (or later) to build and run
+- `ffmpeg` and `ffprobe` on the PATH, only for compressing videos (`winget install Gyan.FFmpeg`)
 
 ## Build & run
 

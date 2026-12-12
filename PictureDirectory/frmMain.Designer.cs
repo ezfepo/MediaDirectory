@@ -39,6 +39,7 @@
             this.chkClassifier = new System.Windows.Forms.CheckBox();
             this.chkGroupByMonth = new System.Windows.Forms.CheckBox();
             this.lblStatus = new System.Windows.Forms.Label();
+            this.btnCompress = new System.Windows.Forms.Button();
             this.SuspendLayout();
             // 
             // btnProcess
@@ -50,6 +51,16 @@
             this.btnProcess.Text = "Process";
             this.btnProcess.UseVisualStyleBackColor = true;
             this.btnProcess.Click += new System.EventHandler(this.btnProcess_Click);
+            // 
+            // btnCompress
+            // 
+            this.btnCompress.Location = new System.Drawing.Point(93, 12);
+            this.btnCompress.Name = "btnCompress";
+            this.btnCompress.Size = new System.Drawing.Size(150, 31);
+            this.btnCompress.TabIndex = 2;
+            this.btnCompress.Text = "Compress videos...";
+            this.btnCompress.UseVisualStyleBackColor = true;
+            this.btnCompress.Click += new System.EventHandler(this.btnCompress_Click);
             // 
             // fbdMain
             // 
@@ -152,6 +163,7 @@
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(847, 264);
             this.Controls.Add(this.lblStatus);
+            this.Controls.Add(this.btnCompress);
             this.Controls.Add(this.chkGroupByMonth);
             this.Controls.Add(this.chkClassifier);
             this.Controls.Add(this.chkReview);
@@ -183,6 +195,7 @@
         private System.Windows.Forms.CheckBox chkClassifier;
         private System.Windows.Forms.CheckBox chkGroupByMonth;
         private System.Windows.Forms.Label lblStatus;
+        private System.Windows.Forms.Button btnCompress;
     }
 }
 

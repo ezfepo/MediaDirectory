@@ -1,0 +1,371 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace PictureDirectory;
+
+internal enum VideoState
+{
+    Candidate,
+    AlreadySmall,
+    Hdr,
+    Unreadable,
+}
+
+/// <summary>What a scan found out about one video.</summary>
+internal sealed record VideoInfo(
+    string Path,
+    long Size,
+    int Width,
+    int Height,
+    double Seconds,
+    double NominalFps,
+    double AverageFps,
+    string AudioCodec,
+    int TargetKbps,
+    long EstimatedSize,
+    VideoState State)
+{
+    public double Mbps => Seconds > 0 ? Size * 8 / Seconds / 1_000_000 : 0;
+
+    public long EstimatedSaving => State == VideoState.Candidate ? Size - EstimatedSize : 0;
+}
+
+/// <summary>
+/// Non-UI video re-encoding to H.265 with ffmpeg. The original is never deleted: it is moved to
+/// <see cref="OriginalsFolder"/> under the scanned folder and the smaller copy takes its place,
+/// keeping the file timestamps (date sorting depends on them).
+/// </summary>
+internal static class VideoCompressor
+{
+    public const string OriginalsFolder = "_originals";
+
+    /// <summary>
+    /// Size and SHA-256 of every original that was compressed, so importing the same original again
+    /// is still reported as a duplicate after <see cref="OriginalsFolder"/> has been emptied.
+    /// </summary>
+    public const string CompressedListFileName = "_compressed-originals.tsv";
+
+    public const double DefaultMbps = 6;
+
+    private const string TempMarker = ".compressing";
+    private const int AudioKbps = 128;
+
+    /// <summary>A video is only worth re-encoding if it is expected to lose at least this share of its size.</summary>
+    private const double MinimumSavingShare = 0.25;
+
+    private static readonly string[] Extensions =
+        [".mp4", ".mov", ".3gp", ".avi", ".mpg", ".mpeg", ".mkv", ".wmv", ".m4v", ".mts", ".m2ts"];
+
+    /// <summary>Extensions that can hold the H.265 output; anything else becomes .mp4.</summary>
+    private static readonly string[] KeptExtensions = [".mp4", ".mov", ".m4v", ".mkv"];
+
+    /// <summary>Target video bitrate. <paramref name="mbps1080"/> is for 1080p; other sizes scale from it.</summary>
+    public static int TargetKbps(int width, int height, double averageFps, double mbps1080)
+    {
+        int shortSide = Math.Min(width, height);
+        double factor = shortSide switch
+        {
+            >= 2000 => 16.0 / 6,
+            >= 1300 => 10.0 / 6,
+            >= 900 => 1,
+            >= 650 => 0.5,
+            _ => 0.3,
+        };
+
+        // Real high frame rate (slow motion) needs more bits for the same quality.
+        if (averageFps >= 50)
+        {
+            factor *= 1.5;
+        }
+
+        return (int)(mbps1080 * 1000 * factor);
+    }
+
+    public static bool IsToolAvailable()
+    {
+        try
+        {
+            return Run("ffmpeg", ["-version"]) == 0 && Run("ffprobe", ["-version"]) == 0;
+        }
+        catch (Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    public static IEnumerable<string> FindVideos(string root, bool includeSubfolders)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = includeSubfolders, IgnoreInaccessible = true };
+        string originals = $"{System.IO.Path.DirectorySeparatorChar}{OriginalsFolder}{System.IO.Path.DirectorySeparatorChar}";
+
+        return Directory.EnumerateFiles(root, "*", options).Where(f =>
+            Extensions.Contains(System.IO.Path.GetExtension(f).ToLowerInvariant()) &&
+            !f.Contains(originals, StringComparison.OrdinalIgnoreCase) &&
+            !System.IO.Path.GetFileNameWithoutExtension(f).EndsWith(TempMarker, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static async Task<List<VideoInfo>> ScanAsync(
+        string root, bool includeSubfolders, double mbps1080, IProgress<string>? progress, CancellationToken token)
+    {
+        string[] files = FindVideos(root, includeSubfolders).ToArray();
+        var results = new VideoInfo[files.Length];
+        int done = 0;
+
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, files.Length),
+            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = token },
+            async (i, ct) =>
+            {
+                results[i] = await ProbeAsync(files[i], mbps1080, ct);
+                int count = Interlocked.Increment(ref done);
+                progress?.Report($"Reading {count} of {files.Length}: {System.IO.Path.GetFileName(files[i])}");
+            });
+
+        return [.. results];
+    }
+
+    public static async Task<VideoInfo> ProbeAsync(string path, double mbps1080, CancellationToken token)
+    {
+        long size = new FileInfo(path).Length;
+        var unreadable = new VideoInfo(path, size, 0, 0, 0, 0, 0, "", 0, size, VideoState.Unreadable);
+
+        string json = await ReadOutputAsync("ffprobe",
+            ["-v", "error", "-show_entries",
+             "stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate,color_transfer:format=duration",
+             "-of", "json", path],
+            token);
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(json);
+            JsonElement[] streams = document.RootElement.GetProperty("streams").EnumerateArray().ToArray();
+            JsonElement? video = streams.Cast<JsonElement?>().FirstOrDefault(s => Text(s!.Value, "codec_type") == "video");
+            string audio = streams.Where(s => Text(s, "codec_type") == "audio").Select(s => Text(s, "codec_name")).FirstOrDefault() ?? "";
+
+            if (video is not { } v ||
+                !double.TryParse(Text(document.RootElement.GetProperty("format"), "duration"), CultureInfo.InvariantCulture, out double seconds) ||
+                seconds <= 0)
+            {
+                return unreadable;
+            }
+
+            int width = v.GetProperty("width").GetInt32();
+            int height = v.GetProperty("height").GetInt32();
+            double nominal = Rate(Text(v, "r_frame_rate"));
+            double average = Rate(Text(v, "avg_frame_rate"));
+            int target = TargetKbps(width, height, average, mbps1080);
+            long estimated = (long)((target + AudioKbps) * 1000.0 / 8 * seconds);
+
+            bool hdr = Text(v, "color_transfer") is "smpte2084" or "arib-std-b67" || Text(v, "pix_fmt").Contains("10");
+            VideoState state = hdr ? VideoState.Hdr
+                : estimated <= size * (1 - MinimumSavingShare) ? VideoState.Candidate
+                : VideoState.AlreadySmall;
+
+            return new VideoInfo(path, size, width, height, seconds, nominal, average, audio, target,
+                state == VideoState.Candidate ? estimated : size, state);
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return unreadable;
+        }
+    }
+
+    /// <summary>Picks the Intel hardware encoder when it works, the (much slower) software one otherwise.</summary>
+    public static string PickEncoder() =>
+        Run("ffmpeg", ["-v", "quiet", "-f", "lavfi", "-i", "color=size=640x480:duration=0.2", "-pix_fmt", "nv12", "-c:v", "hevc_qsv", "-f", "null", "-"]) == 0
+            ? "hevc_qsv"
+            : "libx265";
+
+    /// <summary>
+    /// Re-encodes one video and swaps it in. Returns the path of the new file and its size.
+    /// Throws, leaving the original where it was, if the result does not check out.
+    /// </summary>
+    public static async Task<(string Path, long Size)> CompressAsync(
+        VideoInfo video, string root, string listRoot, string encoder, IProgress<double>? progress, CancellationToken token)
+    {
+        string source = video.Path;
+        string folder = System.IO.Path.GetDirectoryName(source)!;
+        string name = System.IO.Path.GetFileNameWithoutExtension(source);
+        string extension = System.IO.Path.GetExtension(source);
+        bool keepExtension = KeptExtensions.Contains(extension.ToLowerInvariant());
+        string finalPath = keepExtension ? source : System.IO.Path.Combine(folder, name + ".mp4");
+
+        if (!keepExtension && File.Exists(finalPath))
+        {
+            throw new IOException($"{System.IO.Path.GetFileName(finalPath)} already exists");
+        }
+
+        var drive = new DriveInfo(System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(source))!);
+        if (drive.AvailableFreeSpace < video.EstimatedSize * 2 + 500_000_000L)
+        {
+            throw new IOException("not enough free disk space");
+        }
+
+        DateTime created = File.GetCreationTimeUtc(source);
+        DateTime written = File.GetLastWriteTimeUtc(source);
+        DateTime accessed = File.GetLastAccessTimeUtc(source);
+        string tempPath = System.IO.Path.Combine(folder, name + TempMarker + System.IO.Path.GetExtension(finalPath));
+
+        try
+        {
+            await EncodeAsync(video, tempPath, encoder, progress, token);
+
+            VideoInfo result = await ProbeAsync(tempPath, DefaultMbps, token);
+            if (result.State == VideoState.Unreadable ||
+                Math.Abs(result.Seconds - video.Seconds) > Math.Max(1, video.Seconds * 0.005) ||
+                (video.AudioCodec.Length > 0 && result.AudioCodec.Length == 0))
+            {
+                throw new InvalidDataException("the compressed copy does not match the original (duration or audio)");
+            }
+
+            if (result.Size >= video.Size)
+            {
+                throw new InvalidDataException("the compressed copy is not smaller");
+            }
+
+            File.SetCreationTimeUtc(tempPath, created);
+            File.SetLastWriteTimeUtc(tempPath, written);
+            File.SetLastAccessTimeUtc(tempPath, accessed);
+
+            string hash = HashCache.ComputeHash(source);
+            string backup = System.IO.Path.Combine(root, OriginalsFolder, System.IO.Path.GetRelativePath(root, source));
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(backup)!);
+            File.Move(source, backup); // never overwrites: an existing backup makes this fail
+            try
+            {
+                File.Move(tempPath, finalPath);
+            }
+            catch
+            {
+                File.Move(backup, source);
+                throw;
+            }
+
+            File.AppendAllText(System.IO.Path.Combine(listRoot, CompressedListFileName),
+                $"{video.Size}\t{hash}\t{source}{Environment.NewLine}", Encoding.UTF8);
+            return (finalPath, result.Size);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath); // our own partial or rejected output
+            }
+        }
+    }
+
+    private static async Task EncodeAsync(
+        VideoInfo video, string output, string encoder, IProgress<double>? progress, CancellationToken token)
+    {
+        // Phone videos often declare a frame rate far above the real one (slow motion: 120 vs 30).
+        // The encoder budgets bits per declared frame, so compensate or it gets a fraction of the target.
+        double correction = video.AverageFps > 0 && video.NominalFps > 1.2 * video.AverageFps
+            ? video.NominalFps / video.AverageFps
+            : 1;
+        int kbps = (int)(video.TargetKbps * correction);
+
+        List<string> arguments =
+        [
+            "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", video.Path,
+            "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", encoder, "-preset", encoder == "hevc_qsv" ? "slow" : "medium",
+            "-b:v", $"{kbps}k", "-maxrate", $"{kbps * 5 / 3}k", "-bufsize", $"{kbps * 2}k",
+            "-pix_fmt", encoder == "hevc_qsv" ? "nv12" : "yuv420p",
+            "-fps_mode", "passthrough",
+        ];
+
+        arguments.AddRange(video.AudioCodec is "aac" or "mp3"
+            ? ["-c:a", "copy"]
+            : ["-c:a", "aac", "-b:a", $"{AudioKbps}k"]);
+
+        if (!output.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase))
+        {
+            arguments.AddRange(["-tag:v", "hvc1", "-movflags", "+faststart"]);
+        }
+
+        arguments.Add(output);
+
+        using Process process = Start("ffmpeg", arguments);
+        try
+        {
+            Task<string> errors = process.StandardError.ReadToEndAsync(token);
+            while (await process.StandardOutput.ReadLineAsync(token) is { } line)
+            {
+                if (line.StartsWith("out_time_us=", StringComparison.Ordinal) &&
+                    long.TryParse(line["out_time_us=".Length..], out long microseconds))
+                {
+                    progress?.Report(Math.Clamp(microseconds / 1_000_000.0 / video.Seconds, 0, 1));
+                }
+            }
+
+            await process.WaitForExitAsync(token);
+            if (process.ExitCode != 0)
+            {
+                string message = (await errors).Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? "unknown error";
+                throw new InvalidDataException($"ffmpeg failed: {message}");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit();
+            throw;
+        }
+    }
+
+    private static Process Start(string tool, IEnumerable<string> arguments)
+    {
+        var info = new ProcessStartInfo(tool)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (string argument in arguments)
+        {
+            info.ArgumentList.Add(argument);
+        }
+
+        return Process.Start(info)!;
+    }
+
+    private static int Run(string tool, IEnumerable<string> arguments)
+    {
+        using Process process = Start(tool, arguments);
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        Task<string> errors = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        Task.WaitAll(output, errors);
+        return process.ExitCode;
+    }
+
+    private static async Task<string> ReadOutputAsync(string tool, IEnumerable<string> arguments, CancellationToken token)
+    {
+        using Process process = Start(tool, arguments);
+        Task<string> output = process.StandardOutput.ReadToEndAsync(token);
+        Task<string> errors = process.StandardError.ReadToEndAsync(token);
+        await Task.WhenAll(output, errors);
+        await process.WaitForExitAsync(token);
+        return await output;
+    }
+
+    private static string Text(JsonElement element, string property) =>
+        element.TryGetProperty(property, out JsonElement value) ? value.GetString() ?? "" : "";
+
+    private static double Rate(string fraction)
+    {
+        string[] parts = fraction.Split('/');
+        return parts.Length == 2 &&
+               double.TryParse(parts[0], CultureInfo.InvariantCulture, out double top) &&
+               double.TryParse(parts[1], CultureInfo.InvariantCulture, out double bottom) && bottom > 0
+            ? top / bottom
+            : 0;
+    }
+}

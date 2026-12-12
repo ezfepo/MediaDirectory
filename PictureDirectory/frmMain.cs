@@ -31,6 +31,13 @@ public partial class frmMain : Form
         }
     }
 
+    private void btnCompress_Click(object sender, EventArgs e)
+    {
+        using var form = new frmCompress(txtDirectory.Text, txtLibrary.Text.Trim());
+        form.Icon = Icon;
+        form.ShowDialog(this);
+    }
+
     private async void btnProcess_Click(object sender, EventArgs e)
     {
         string directory = txtDirectory.Text;
@@ -77,7 +84,7 @@ public partial class frmMain : Form
     private void SetBusy(bool busy)
     {
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
-        btnProcess.Enabled = btnSelect.Enabled = btnLibrary.Enabled = !busy;
+        btnProcess.Enabled = btnSelect.Enabled = btnLibrary.Enabled = btnCompress.Enabled = !busy;
         chkDuplicates.Enabled = chkReview.Enabled = chkClassifier.Enabled = chkGroupByMonth.Enabled = !busy;
     }
 

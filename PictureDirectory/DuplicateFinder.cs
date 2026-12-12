@@ -57,7 +57,27 @@ internal sealed class DuplicateFinder
             finder.LibraryFileCount++;
         }
 
+        finder.AddCompressedOriginals(libraryRoot);
         return finder;
+    }
+
+    /// <summary>Originals replaced by <see cref="VideoCompressor"/> still count as part of the library.</summary>
+    private void AddCompressedOriginals(string libraryRoot)
+    {
+        string list = System.IO.Path.Combine(libraryRoot, VideoCompressor.CompressedListFileName);
+        if (!File.Exists(list))
+        {
+            return;
+        }
+
+        foreach (string line in File.ReadLines(list))
+        {
+            string[] parts = line.Split('\t');
+            if (parts.Length == 3 && long.TryParse(parts[0].TrimStart('\uFEFF'), out long size))
+            {
+                Add(size, new Entry($"{parts[2]} (compressed)", fromLibrary: true) { Hash = parts[1] });
+            }
+        }
     }
 
     /// <summary>
