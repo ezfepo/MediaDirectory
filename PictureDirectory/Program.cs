@@ -3,12 +3,93 @@ namespace PictureDirectory;
 internal static class Program
 {
     /// <summary>
-    /// The main entry point for the application.
+    /// The main entry point for the application. With no arguments it shows the window; with
+    /// arguments it runs headless (see <see cref="RunHeadless"/>).
     /// </summary>
     [STAThread]
-    private static void Main()
+    private static int Main(string[] args)
     {
+        if (args.Length > 0)
+        {
+            return RunHeadless(args);
+        }
+
         ApplicationConfiguration.Initialize();
         Application.Run(new frmMain());
+        return 0;
+    }
+
+    /// <summary>
+    /// <c>PictureDirectory.exe --dir &lt;folder&gt; [--library &lt;folder&gt;] [--no-duplicates] [--no-review]
+    /// [--no-classifier] [--group-by-month]</c>. Progress and the final summary go to
+    /// <c>&lt;folder&gt;\_picturedirectory-progress.txt</c>.
+    /// </summary>
+    private static int RunHeadless(string[] args)
+    {
+        string? directory = ValueOf(args, "--dir");
+        if (directory is null || !Directory.Exists(directory))
+        {
+            return 2;
+        }
+
+        var options = new OrganizeOptions(
+            directory,
+            ValueOf(args, "--library"),
+            DetectDuplicates: !args.Contains("--no-duplicates"),
+            FlagSuspicious: !args.Contains("--no-review"),
+            UseClassifier: !args.Contains("--no-classifier"),
+            GroupByMonth: args.Contains("--group-by-month"));
+
+        string progressPath = Path.Combine(directory, "_picturedirectory-progress.txt");
+        var progress = new FileProgress(progressPath);
+        try
+        {
+            OrganizeSummary s = MediaOrganizer.RunAsync(options, progress).GetAwaiter().GetResult();
+            File.WriteAllText(progressPath, string.Join(Environment.NewLine,
+                $"Finished {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
+                $"Library files indexed: {s.LibraryFiles}",
+                $"Duplicates: {s.Duplicates}",
+                $"Memes, flyers and screenshots: {s.Classified}",
+                $"Doubtful: {s.Review}",
+                $"Moved to date folders: {s.Dated}",
+                $"Left in place: {s.LeftInPlace}",
+                $"Errors: {s.Failed}",
+                s.ClassifierUnavailable ? "Classifier not available" : ""));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            File.AppendAllText(progressPath, $"{Environment.NewLine}ERROR: {ex}");
+            return 1;
+        }
+    }
+
+    private static string? ValueOf(string[] args, string name)
+    {
+        int i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    /// <summary>Writes the latest progress line to a file, every 50 reports (plus the first ones).</summary>
+    private sealed class FileProgress(string path) : IProgress<string>
+    {
+        private int _count;
+
+        public void Report(string value)
+        {
+            if (_count++ % 50 != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                File.WriteAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {value}");
+            }
+            catch (IOException)
+            {
+                // Progress is best-effort.
+            }
+        }
     }
 }

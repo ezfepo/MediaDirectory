@@ -16,14 +16,33 @@ The **earliest** of these wins, since any single signal can be wrong on its own 
 example, a photo copied between drives loses its original timestamps, but its EXIF data
 or WhatsApp-style filename still reveals the real date.
 
-Supported extensions: `.jpg`, `.jpeg`, `.png`, `.mp4`, `.mov`, `.3gp`. It only looks at
+Dates before 2000 are ignored from every source (blank `1980-01-01` file times, unset camera
+clocks). When the selected folder is named after a year (e.g. `D:\Pictures\2025`) and the
+earliest date falls outside it, the earliest date inside that year is used instead, if any.
+Camera RAW `.dng` files are only dated and checked for duplicates.
+
+Supported extensions: `.jpg`, `.jpeg`, `.png`, `.heic`, `.webp`, `.gif`, `.mp4`, `.mov`, `.3gp`. It only looks at
 files directly inside the selected folder — it does **not** recurse into subdirectories,
 and it never overwrites a file that already exists at the destination (the source file is
 left in place instead).
 
+## Cleanup before sorting
+
+Three optional steps run before the date sort (all on by default, each with its own checkbox).
+Nothing is ever deleted: files are only moved into folders inside the selected folder, and every
+decision is appended to `_picturedirectory-log.csv` (file, destination, reason).
+
+| Step | Destination | How |
+|------|-------------|-----|
+| Exact duplicates | `_duplicates` | SHA-256 against the **Library** folder (e.g. `D:\Pictures`) and against earlier files in the same batch. Only files with a matching size get hashed, and library hashes are cached in `_hash-cache.tsv` at the root of the Library folder (merged on save, so parallel runs keep each other's entries), so later runs are fast. Cloud-only placeholders are skipped. |
+| Fine classifier | `_memes_and_flyers` | Windows' built-in face detection + OCR, fully local. No faces and 60+ characters of text, or 250+ characters even with faces → flyer, meme, ad or chat screenshot (only for images **without** camera make/model in EXIF: in camera photos, signs and posters in the scene fool the OCR). Also any faceless **landscape** image without camera EXIF shaped like a screen (aspect ratio 2:1 or more, or a common phone screen size such as 2400x1080), WhatsApp name or not; portrait ones go to `_review`, since cropped real photos look like that too. Images only. |
+| Doubtful files | `_review` | Screenshot names, `.webp`/`.gif` stickers, or (with the classifier on) faceless images with only a little text (20–59 characters) or a portrait phone-screen shape, on their own. Images with **both** no camera make/model in EXIF **and** longest side under 1000 px, unless the name is WhatsApp-style (`IMG-`, `VID-`, `-WA0001`), since WhatsApp strips EXIF from real photos too. If the classifier found faces, those weak signals are ignored and the photo is sorted normally. Videos are only flagged by name. |
+
+Order: duplicates → classifier → doubtful → date folder.
+
 ## Requirements
 
-- Windows
+- Windows 10 (1809) or later
 - [.NET 8 SDK](https://dotnet.microsoft.com/download) (or later) to build and run
 
 ## Build & run
@@ -39,10 +58,20 @@ Or open `PictureDirectory.slnx` in Visual Studio 2022+ and press F5.
 
 1. Launch the app.
 2. Click **Select** and choose the folder containing your photos/videos.
-3. Click **Process**. Matching files are moved into `yyyy-MM-dd` subfolders of that same
+3. Optionally tick **Group by month** to get `yyyy-MM\yyyy-MM-dd` instead (handy when the
+   selected folder is a year folder such as `D:\Pictures\2025`).
+4. Click **Process**. Matching files are moved into `yyyy-MM-dd` subfolders of that same
    folder.
 
 Processing runs on a background thread, so the window stays responsive on large folders.
+
+### Command line (no window)
+
+```
+PictureDirectory.exe --dir D:\Pictures\2025 --library D:\Pictures --group-by-month [--no-duplicates] [--no-review] [--no-classifier]
+```
+
+Progress (and the final summary) is written to `_picturedirectory-progress.txt` in the selected folder.
 
 ## Notes
 

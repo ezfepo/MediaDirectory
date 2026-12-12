@@ -3,14 +3,14 @@
     partial class frmMain
     {
         /// <summary>
-        /// Variable del diseñador necesaria.
+        /// Required designer variable.
         /// </summary>
         private System.ComponentModel.IContainer components = null;
 
         /// <summary>
-        /// Limpiar los recursos que se estén usando.
+        /// Clean up any resources being used.
         /// </summary>
-        /// <param name="disposing">true si los recursos administrados se deben desechar; false en caso contrario.</param>
+        /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
             if (disposing && (components != null))
@@ -20,11 +20,11 @@
             base.Dispose(disposing);
         }
 
-        #region Código generado por el Diseñador de Windows Forms
+        #region Windows Form Designer generated code
 
         /// <summary>
-        /// Método necesario para admitir el Diseñador. No se puede modificar
-        /// el contenido de este método con el editor de código.
+        /// Required method for Designer support - do not modify
+        /// the contents of this method with the code editor.
         /// </summary>
         private void InitializeComponent()
         {
@@ -32,6 +32,13 @@
             this.fbdMain = new System.Windows.Forms.FolderBrowserDialog();
             this.btnSelect = new System.Windows.Forms.Button();
             this.txtDirectory = new System.Windows.Forms.TextBox();
+            this.btnLibrary = new System.Windows.Forms.Button();
+            this.txtLibrary = new System.Windows.Forms.TextBox();
+            this.chkDuplicates = new System.Windows.Forms.CheckBox();
+            this.chkReview = new System.Windows.Forms.CheckBox();
+            this.chkClassifier = new System.Windows.Forms.CheckBox();
+            this.chkGroupByMonth = new System.Windows.Forms.CheckBox();
+            this.lblStatus = new System.Windows.Forms.Label();
             this.SuspendLayout();
             // 
             // btnProcess
@@ -67,11 +74,90 @@
             this.txtDirectory.Size = new System.Drawing.Size(823, 22);
             this.txtDirectory.TabIndex = 3;
             // 
+            // btnLibrary
+            // 
+            this.btnLibrary.Location = new System.Drawing.Point(12, 81);
+            this.btnLibrary.Name = "btnLibrary";
+            this.btnLibrary.Size = new System.Drawing.Size(75, 31);
+            this.btnLibrary.TabIndex = 4;
+            this.btnLibrary.Text = "Library";
+            this.btnLibrary.UseVisualStyleBackColor = true;
+            this.btnLibrary.Click += new System.EventHandler(this.btnLibrary_Click);
+            // 
+            // txtLibrary
+            // 
+            this.txtLibrary.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.txtLibrary.Location = new System.Drawing.Point(93, 85);
+            this.txtLibrary.Name = "txtLibrary";
+            this.txtLibrary.PlaceholderText = "Library to check for duplicates (e.g. D:\\Pictures)";
+            this.txtLibrary.Size = new System.Drawing.Size(742, 22);
+            this.txtLibrary.TabIndex = 5;
+            // 
+            // chkDuplicates
+            // 
+            this.chkDuplicates.AutoSize = true;
+            this.chkDuplicates.Checked = true;
+            this.chkDuplicates.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.chkDuplicates.Location = new System.Drawing.Point(12, 122);
+            this.chkDuplicates.Name = "chkDuplicates";
+            this.chkDuplicates.TabIndex = 6;
+            this.chkDuplicates.Text = "Exact duplicates (against the library and each other) → _duplicates";
+            this.chkDuplicates.UseVisualStyleBackColor = true;
+            // 
+            // chkReview
+            // 
+            this.chkReview.AutoSize = true;
+            this.chkReview.Checked = true;
+            this.chkReview.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.chkReview.Location = new System.Drawing.Point(12, 148);
+            this.chkReview.Name = "chkReview";
+            this.chkReview.TabIndex = 7;
+            this.chkReview.Text = "Doubtful (screenshots, stickers, no EXIF and low resolution) → _review";
+            this.chkReview.UseVisualStyleBackColor = true;
+            // 
+            // chkClassifier
+            // 
+            this.chkClassifier.AutoSize = true;
+            this.chkClassifier.Checked = true;
+            this.chkClassifier.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.chkClassifier.Location = new System.Drawing.Point(12, 174);
+            this.chkClassifier.Name = "chkClassifier";
+            this.chkClassifier.TabIndex = 8;
+            this.chkClassifier.Text = "Content classifier (faces + text, local) → _memes_and_flyers";
+            this.chkClassifier.UseVisualStyleBackColor = true;
+            // 
+            // chkGroupByMonth
+            // 
+            this.chkGroupByMonth.AutoSize = true;
+            this.chkGroupByMonth.Location = new System.Drawing.Point(12, 204);
+            this.chkGroupByMonth.Name = "chkGroupByMonth";
+            this.chkGroupByMonth.TabIndex = 9;
+            this.chkGroupByMonth.Text = "Group by month (yyyy-MM\\yyyy-MM-dd)";
+            this.chkGroupByMonth.UseVisualStyleBackColor = true;
+            // 
+            // lblStatus
+            // 
+            this.lblStatus.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.lblStatus.AutoEllipsis = true;
+            this.lblStatus.Location = new System.Drawing.Point(12, 234);
+            this.lblStatus.Name = "lblStatus";
+            this.lblStatus.Size = new System.Drawing.Size(823, 20);
+            this.lblStatus.TabIndex = 10;
+            // 
             // frmMain
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(8F, 16F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(847, 81);
+            this.ClientSize = new System.Drawing.Size(847, 264);
+            this.Controls.Add(this.lblStatus);
+            this.Controls.Add(this.chkGroupByMonth);
+            this.Controls.Add(this.chkClassifier);
+            this.Controls.Add(this.chkReview);
+            this.Controls.Add(this.chkDuplicates);
+            this.Controls.Add(this.txtLibrary);
+            this.Controls.Add(this.btnLibrary);
             this.Controls.Add(this.txtDirectory);
             this.Controls.Add(this.btnSelect);
             this.Controls.Add(this.btnProcess);
@@ -90,6 +176,13 @@
         private System.Windows.Forms.FolderBrowserDialog fbdMain;
         private System.Windows.Forms.Button btnSelect;
         private System.Windows.Forms.TextBox txtDirectory;
+        private System.Windows.Forms.Button btnLibrary;
+        private System.Windows.Forms.TextBox txtLibrary;
+        private System.Windows.Forms.CheckBox chkDuplicates;
+        private System.Windows.Forms.CheckBox chkReview;
+        private System.Windows.Forms.CheckBox chkClassifier;
+        private System.Windows.Forms.CheckBox chkGroupByMonth;
+        private System.Windows.Forms.Label lblStatus;
     }
 }
 

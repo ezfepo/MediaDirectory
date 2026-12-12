@@ -14,9 +14,20 @@ earliest). It does not recurse into subdirectories.
 
 - `PictureDirectory.slnx` — solution file (modern XML-based `.slnx` format, not `.sln`).
 - `PictureDirectory/PictureDirectory.csproj` — SDK-style project, `net8.0-windows`, WinForms.
-- `PictureDirectory/Program.cs` — entry point.
-- `PictureDirectory/frmMain.cs` / `frmMain.Designer.cs` / `frmMain.resx` — the single form
-  and all application logic (file scanning, date resolution, moving files).
+- `PictureDirectory/Program.cs` — entry point. With arguments (`--dir`, `--library`, `--group-by-month`,
+  `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_picturedirectory-progress.txt`.
+- `PictureDirectory/frmMain.cs` / `frmMain.Designer.cs` / `frmMain.resx` — the single form (UI only).
+- `PictureDirectory/MediaOrganizer.cs` — the pipeline: duplicates → classifier → doubtful → date folder,
+  plus date resolution and the per-run CSV log.
+- `DuplicateFinder.cs` + `HashCache.cs` — exact duplicates by size then SHA-256, with a persistent hash cache
+  stored as `_hash-cache.tsv` in the library root (re-read and merged on save).
+- `SuspicionRules.cs` — cheap heuristics that send files to `_review`. A WhatsApp name is neutral;
+  no-EXIF and low-resolution only count together, on non-WhatsApp images.
+- `ContentClassifier.cs` — Windows FaceDetector + OCR (WinRT, hence the `net8.0-windows10.0.19041.0` TFM).
+  Text rules (OCR meme/flyer and the 20–59 character grey zone) skip images with camera EXIF.
+  Faceless images with 20–59 OCR characters go to `_review`; faceless phone-screen-shaped images go to
+  `_memes_and_flyers` when landscape and to `_review` when portrait.
+- `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.
 - `PictureDirectory/app.ico` — application icon (also used as the .exe icon via
   `ApplicationIcon` in the csproj).
 
@@ -32,16 +43,24 @@ dotnet run --project PictureDirectory/PictureDirectory.csproj
 Requires the .NET 8 SDK (or later) with Windows Desktop workload, since this is a WinForms
 app and only runs on Windows.
 
-## Date resolution logic (frmMain.cs)
+## Date resolution logic (MediaOrganizer.cs)
 
-For each supported file (`.3gp .mp4 .mov .png .jpg .jpeg`) directly in the selected folder,
+For each supported file that survives the cleanup steps directly in the selected folder,
 the target date is the **earliest** of:
 1. File creation / last-access / last-write timestamps.
 2. EXIF `DateTimeOriginal`, if the file has readable EXIF metadata (via `MetadataExtractor`).
 3. A date parsed from the filename if it starts with `IMG-`, `VID_`, or `VID-` (WhatsApp
-   media naming convention), e.g. `IMG-20230115-WA0001.jpg` → 2023-01-15.
+   media naming convention), e.g. `IMG-20230115-WA0001.jpg` → 2023-01-15, or if it contains
+   `yyyyMMdd-WA` anywhere (e.g. `null-20240512-WA0003.mp4`).
 
-Files are moved into `<selected folder>/<yyyy-MM-dd>/<original filename>`. If a file with
+Dates before 2000 or in the future are ignored from every source. If the selected folder's name is a
+year (e.g. `D:\Pictures\2025`) and the earliest date is outside it, the earliest candidate inside that
+year wins (logged as "date outside the folder's year"); otherwise the earliest valid date is used.
+`.dng` files are dated and duplicate-checked only (no classifier, no review rules).
+
+Files are moved into `<selected folder>/<yyyy-MM-dd>/<original filename>`, or
+`<selected folder>/<yyyy-MM>/<yyyy-MM-dd>/<original filename>` with the "Group by month" option. Files sent to
+`_duplicates`, `_memes_and_flyers` or `_review` get a ` (2)` suffix instead of overwriting. If a file with
 the same name already exists at the destination, the source file is left in place rather
 than overwritten.
 
