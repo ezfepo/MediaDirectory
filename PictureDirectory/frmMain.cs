@@ -2,7 +2,7 @@ namespace PictureDirectory;
 
 public partial class frmMain : Form
 {
-    private const string DefaultLibrary = @"D:\Pictures";
+    private static readonly string DefaultLibrary = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
 
     private static readonly string LibrarySettingPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

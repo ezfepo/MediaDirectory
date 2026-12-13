@@ -66,7 +66,7 @@ the target date is the **earliest** of:
    `yyyyMMdd-WA` anywhere (e.g. `null-20240512-WA0003.mp4`).
 
 Dates before 2000 or in the future are ignored from every source. If the selected folder's name is a
-year (e.g. `D:\Pictures\2025`) and the earliest date is outside it, the earliest candidate inside that
+year (e.g. `C:\Photos\2025`) and the earliest date is outside it, the earliest candidate inside that
 year wins (logged as "date outside the folder's year"); otherwise the earliest valid date is used.
 `.dng` files are dated and duplicate-checked only (no classifier, no review rules).
 

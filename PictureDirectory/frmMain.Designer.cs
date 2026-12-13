@@ -101,7 +101,7 @@
             | System.Windows.Forms.AnchorStyles.Right)));
             this.txtLibrary.Location = new System.Drawing.Point(93, 85);
             this.txtLibrary.Name = "txtLibrary";
-            this.txtLibrary.PlaceholderText = "Library to check for duplicates (e.g. D:\\Pictures)";
+            this.txtLibrary.PlaceholderText = "Library to check for duplicates (e.g. C:\\Photos)";
             this.txtLibrary.Size = new System.Drawing.Size(742, 22);
             this.txtLibrary.TabIndex = 5;
             // 

@@ -235,7 +235,7 @@ internal static partial class MediaOrganizer
 
     // Earliest of file timestamps, EXIF date and WhatsApp-style filename date. Intentional: any single
     // signal can be wrong on its own (see CLAUDE.md). Dates before 2000 are ignored (blank 1980 file
-    // times, unset camera clocks). When the processed folder is a year folder (e.g. D:\Pictures\2025),
+    // times, unset camera clocks). When the processed folder is a year folder (e.g. C:\Photos\2025),
     // the earliest date inside that year wins over older ones outside it, if there is one.
     private static (DateTime Date, string? Note) GetEarliestDate(string root, string filePath, string fileName, DateTime? exifDate)
     {
