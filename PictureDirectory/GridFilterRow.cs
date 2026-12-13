@@ -147,7 +147,7 @@ internal sealed class GridFilterRow : Panel
 
             Rectangle area = _grid.GetColumnDisplayRectangle(column.Index, false);
             box.Visible = area.Width > 0;
-            box.SetBounds(_grid.Left + area.Left, 3 + (tallest - box.Height) / 2, area.Width - 1, box.Height);
+            box.SetBounds(_grid.Left - Left + area.Left, 3 + (tallest - box.Height) / 2, area.Width - 1, box.Height);
         }
     }
 

@@ -15,8 +15,8 @@ internal sealed class frmCompress : Form
     private const uint KeepAwake = 0x80000001; // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
     private const uint AllowSleep = 0x80000000; // ES_CONTINUOUS
 
-    private readonly TextBox _txtFolder = new() { Width = 520 };
-    private readonly Button _btnSelect = new() { Text = "Select", AutoSize = true };
+    private readonly TextBox _txtFolder = new();
+    private readonly Button _btnSelect = new() { Text = "Browse...", AutoSize = true };
     private readonly CheckBox _chkSubfolders = new() { Text = "Include subfolders", Checked = true, AutoSize = true };
     private readonly NumericUpDown _numMbps = new()
     {
@@ -67,17 +67,28 @@ internal sealed class frmCompress : Form
         MinimumSize = new Size(800, 400);
         StartPosition = FormStartPosition.CenterParent;
 
-        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(3) };
-        var lblMbps = new Label { Text = "1080p target (Mbps)", AutoSize = true, Padding = new Padding(12, 6, 0, 0) };
-        top.Controls.AddRange([_btnSelect, _txtFolder, _chkSubfolders, lblMbps, _numMbps, _btnScan]);
+        // Top to bottom in the order of use, each control next to what it acts on: what to scan, then which
+        // rows to check (above the list and its filters), then what was checked and the button that runs it.
+        var lblFolder = new Label { Text = "Folder", AutoSize = true };
+        var lblMbps = new Label { Text = "1080p target (Mbps)", AutoSize = true, Margin = new Padding(12, 3, 3, 3) };
+        var settings = Row(DockStyle.Top, _txtFolder, lblFolder, _txtFolder, _btnSelect, _chkSubfolders, lblMbps, _numMbps, _btnScan);
 
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(3) };
-        actions.Controls.AddRange([_btnClearFilters, _btnCheckAll, _btnUncheckAll, _btnCheckSelected, _chkFast, _btnCompress, _btnCancel]);
+        var spacer = new Panel { Height = 1 };
+        var selection = Row(DockStyle.Top, spacer, _btnCheckAll, _btnCheckSelected, _btnUncheckAll, spacer, _btnClearFilters);
+
+        var gap = new Panel { Height = 1 };
+        var actions = Row(DockStyle.Bottom, gap, _chkFast, gap, _btnCompress, _btnCancel);
 
         _lblSpace.Font = new Font(Font, FontStyle.Bold);
         _filters = new GridFilterRow(_grid);
         _filters.Filtered += (_, _) => UpdateTotals();
-        Controls.AddRange([_grid, _filters, top, _lblTotals, _lblSpace, actions, _lblStatus, _progress]);
+        // Docking: the control added last sits outermost.
+        Controls.AddRange([_grid, _filters, selection, settings, _lblTotals, _lblSpace, actions, _lblStatus, _progress]);
+        Control[] tabOrder = [settings, selection, _filters, _grid, actions];
+        for (int i = 0; i < tabOrder.Length; i++)
+        {
+            tabOrder[i].TabIndex = i;
+        }
         Activated += (_, _) => UpdateTotals(); // free space may have changed, e.g. after deleting _originals
 
         _btnSelect.Click += (_, _) => SelectFolder();
@@ -111,6 +122,30 @@ internal sealed class frmCompress : Form
                 _lblStatus.Text = "Press Cancel and wait before closing.";
             }
         };
+    }
+
+    /// <summary>One line of controls, vertically centred; <paramref name="stretch"/> takes the spare width.</summary>
+    private static TableLayoutPanel Row(DockStyle dock, Control stretch, params Control[] controls)
+    {
+        var row = new TableLayoutPanel
+        {
+            Dock = dock,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = controls.Length,
+            RowCount = 1,
+            Padding = new Padding(3),
+        };
+        for (int i = 0; i < controls.Length; i++)
+        {
+            Control control = controls[i];
+            row.ColumnStyles.Add(control == stretch ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
+            control.Anchor = control == stretch ? AnchorStyles.Left | AnchorStyles.Right : AnchorStyles.Left;
+            control.TabIndex = i;
+            row.Controls.Add(control, i, 0);
+        }
+
+        return row;
     }
 
     private void SelectFolder()
