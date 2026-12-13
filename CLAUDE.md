@@ -27,7 +27,8 @@ earliest). It does not recurse into subdirectories.
   Text rules (OCR meme/flyer and the 20–59 character grey zone) skip images with camera EXIF.
   Faceless images with 20–59 OCR characters go to `_review`; faceless phone-screen-shaped images go to
   `_memes_and_flyers` when landscape and to `_review` when portrait.
-- `VideoCompressor.cs` + `frmCompress.cs` — optional H.265 re-encoding through an external `ffmpeg`;
+- `VideoCompressor.cs` + `frmCompress.cs` — optional H.265 re-encoding through an external `ffmpeg`, and
+  MP4 conversion (stream copy or H.264) of the other containers that are not worth compressing;
   originals are moved to `_originals` (never deleted), file timestamps are kept, and
   `_compressed-originals.tsv` keeps them visible to the duplicate check.
 - `FfmpegInstaller.cs` — offers to install `ffmpeg` through winget when it is missing.

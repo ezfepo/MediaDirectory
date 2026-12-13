@@ -48,6 +48,10 @@ resolution, duration, size, current Mbps, the target for its size and the estima
 space the copies need, the free space on that drive and whether it is enough. **Fast mode** uses a faster
 encoder preset: about a third less time for the same size, with slightly lower quality.
 
+Videos that are not worth compressing and are not MP4 (`.3gp`, `.avi`, `.mov`, `.mpg`, `.wmv`...) show
+**convert to mp4**; **Check all to convert** selects them. H.264 and H.265 pictures are copied without
+re-encoding; older codecs are re-encoded to H.264. The original goes to `_originals` as usual.
+
 While compressing, the app asks Windows not to go to standby. At the end a result window lists the videos
 that were left as they were, why, and a button to retry them; every video is also logged to
 `_picturedirectory-compression.csv` in the scanned folder.

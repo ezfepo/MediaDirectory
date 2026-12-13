@@ -10,7 +10,7 @@ internal static class VideoMenu
         menu.Items.Clear();
         if (VideoCompressor.FindOriginal(path) is { } original)
         {
-            menu.Items.Add("Play compressed video", null, (_, _) => Play(path));
+            menu.Items.Add("Play new video", null, (_, _) => Play(path));
             menu.Items.Add("Play original video", null, (_, _) => Play(original));
             menu.Items.Add("Play both to compare", null, (_, _) =>
             {
@@ -18,7 +18,7 @@ internal static class VideoMenu
                 Play(path);
             });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Show compressed video in folder", null, (_, _) => ShowInFolder(path));
+            menu.Items.Add("Show new video in folder", null, (_, _) => ShowInFolder(path));
             menu.Items.Add("Show original video in folder", null, (_, _) => ShowInFolder(original));
         }
         else
