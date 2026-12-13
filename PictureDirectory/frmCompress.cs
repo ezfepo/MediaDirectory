@@ -77,7 +77,7 @@ internal sealed class frmCompress : Form
         var selection = Row(DockStyle.Top, spacer, _btnCheckAll, _btnCheckSelected, _btnUncheckAll, spacer, _btnClearFilters);
 
         var gap = new Panel { Height = 1 };
-        var actions = Row(DockStyle.Bottom, gap, _chkFast, gap, _btnCompress, _btnCancel);
+        var actions = Row(DockStyle.Bottom, gap, gap, _chkFast, _btnCompress, _btnCancel);
 
         _lblSpace.Font = new Font(Font, FontStyle.Bold);
         _filters = new GridFilterRow(_grid);
