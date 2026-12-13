@@ -392,7 +392,7 @@ internal static class VideoCompressor
 
         if (!output.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase))
         {
-            arguments.AddRange(["-tag:v", "hvc1", "-movflags", "+faststart"]);
+            arguments.AddRange(["-tag:v", "hvc1", "-movflags", MovFlags(video)]);
         }
 
         arguments.Add(output);
@@ -432,10 +432,16 @@ internal static class VideoCompressor
         }
 
         arguments.AddRange(video.AudioCodec == "ac3" ? ["-c:a", "copy"] : AudioArguments(video));
-        // use_metadata_tags keeps what .mov files store as QuickTime keys, such as where it was recorded.
-        arguments.AddRange(["-movflags", "+faststart+use_metadata_tags", output]);
+        arguments.AddRange(["-movflags", MovFlags(video), output]);
         await RunEncoderAsync(arguments, video.Seconds, progress, token);
     }
+
+    /// <summary>
+    /// .mov files (iPhone) keep where and on what they were recorded in QuickTime keys, which are only written
+    /// with use_metadata_tags. Other sources must not get it: it would move their location out of the standard place.
+    /// </summary>
+    private static string MovFlags(VideoInfo video) =>
+        video.Path.EndsWith(".mov", StringComparison.OrdinalIgnoreCase) ? "+faststart+use_metadata_tags" : "+faststart";
 
     private static string[] AudioArguments(VideoInfo video) => video.AudioCodec is "aac" or "mp3"
         ? ["-c:a", "copy"]
