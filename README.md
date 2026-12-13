@@ -69,7 +69,8 @@ hardware encoder when available (`libx265` otherwise, much slower).
 
 - Windows 10 (1809) or later
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) (or later) to build and run
-- `ffmpeg` and `ffprobe` on the PATH, only for compressing videos (`winget install Gyan.FFmpeg`)
+- `ffmpeg` and `ffprobe` on the PATH, only for compressing videos. If they are missing, **Scan** offers to install
+  them with winget (`winget install Gyan.FFmpeg`)
 
 ## Build & run
 

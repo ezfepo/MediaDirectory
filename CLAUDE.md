@@ -30,6 +30,7 @@ earliest). It does not recurse into subdirectories.
 - `VideoCompressor.cs` + `frmCompress.cs` — optional H.265 re-encoding through an external `ffmpeg`;
   originals are moved to `_originals` (never deleted), file timestamps are kept, and
   `_compressed-originals.tsv` keeps them visible to the duplicate check.
+- `FfmpegInstaller.cs` — offers to install `ffmpeg` through winget when it is missing.
 - `frmCompressResult.cs`, `GridFilterRow.cs`, `VideoMenu.cs` — result window with retry, per-column filters and the
   right-click menu of the compression screen.
 - `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.

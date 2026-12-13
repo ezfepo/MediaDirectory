@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Data;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -166,10 +167,8 @@ internal sealed class frmCompress : Form
             return;
         }
 
-        if (!VideoCompressor.IsToolAvailable())
+        if (!VideoCompressor.IsToolAvailable() && !await OfferFfmpegAsync())
         {
-            MessageBox.Show(this, "ffmpeg is required and was not found. Install it (for example: winget install Gyan.FFmpeg) and restart the app.",
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
@@ -183,6 +182,49 @@ internal sealed class frmCompress : Form
             Fill();
             _lblStatus.Text = $"{_videos.Count} videos, {_videos.Count(v => v.State == VideoState.Candidate)} worth compressing. Double-click a row to play it, right-click for more.";
         });
+    }
+
+    /// <summary>Explains that ffmpeg is missing and offers to install it. True once it is usable.</summary>
+    private async Task<bool> OfferFfmpegAsync()
+    {
+        var install = new TaskDialogButton("Install ffmpeg");
+        var page = new TaskDialogPage
+        {
+            Caption = Text,
+            Heading = "ffmpeg is needed to compress videos",
+            Text = "It is a free tool that is not installed on this PC. Install ffmpeg downloads it with winget, " +
+                   "in a window where you can follow it. Sorting photos and videos works without it.",
+            Icon = TaskDialogIcon.Warning,
+            Buttons = { install, TaskDialogButton.Cancel },
+        };
+        if (TaskDialog.ShowDialog(this, page) != install)
+        {
+            return false;
+        }
+
+        bool installed = false;
+        await RunBusyAsync(async token =>
+        {
+            _lblStatus.Text = "Installing ffmpeg: follow the window that opened...";
+            try
+            {
+                installed = await FfmpegInstaller.InstallAsync(token);
+                _lblStatus.Text = installed ? "ffmpeg installed." : "ffmpeg was not installed.";
+                if (!installed)
+                {
+                    MessageBox.Show(this, $"ffmpeg is still not available. To see why, run this in a terminal and then restart the app:{Environment.NewLine}{Environment.NewLine}{FfmpegInstaller.Command}",
+                        Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            catch (Win32Exception)
+            {
+                _lblStatus.Text = "ffmpeg was not installed.";
+                MessageBox.Show(this, "winget is not available on this PC. Download ffmpeg from https://ffmpeg.org/download.html, add its bin folder to PATH and restart the app.",
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        });
+
+        return installed;
     }
 
     private void Fill()
