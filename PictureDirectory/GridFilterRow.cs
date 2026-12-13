@@ -24,7 +24,7 @@ internal sealed class GridFilterRow : Panel
     {
         _grid = grid;
         Dock = DockStyle.Top;
-        Height = 27;
+        Height = 27; // until the boxes exist: their height follows the screen scaling
 
         grid.ColumnWidthChanged += (_, _) => Arrange();
         grid.ColumnDisplayIndexChanged += (_, _) => Arrange();
@@ -131,6 +131,13 @@ internal sealed class GridFilterRow : Panel
 
     private void Arrange()
     {
+        if (_boxes.Count == 0)
+        {
+            return;
+        }
+
+        int tallest = _boxes.Values.Max(b => b.Height);
+        Height = tallest + 6;
         foreach (var (name, box) in _boxes)
         {
             if (_grid.Columns[name] is not { } column)
@@ -140,7 +147,7 @@ internal sealed class GridFilterRow : Panel
 
             Rectangle area = _grid.GetColumnDisplayRectangle(column.Index, false);
             box.Visible = area.Width > 0;
-            box.SetBounds(_grid.Left + area.Left, 2, area.Width - 1, box.Height);
+            box.SetBounds(_grid.Left + area.Left, 3 + (tallest - box.Height) / 2, area.Width - 1, box.Height);
         }
     }
 

@@ -204,6 +204,7 @@ internal sealed class frmCompress : Form
         }
 
         _grid.Columns["File"]!.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        _grid.Columns["File"]!.MinimumWidth = LogicalToDeviceUnits(260); // else a narrow window squeezes it away
         _grid.Columns[Index]!.Visible = false;
         _grid.Columns[Seconds]!.Visible = false;
         _filters.Build(table, ["Resolution", "Status"], new() { ["Duration"] = Seconds });
@@ -509,9 +510,10 @@ internal sealed class frmCompress : Form
     {
         _btnSelect.Enabled = _btnScan.Enabled = _txtFolder.Enabled = _numMbps.Enabled = _chkSubfolders.Enabled = !busy;
         _btnCheckAll.Enabled = _btnUncheckAll.Enabled = _btnCheckSelected.Enabled = _chkFast.Enabled = !busy;
+        _btnClearFilters.Enabled = _filters.Enabled = !busy;
         if (_grid.Columns[Checked] is { } check)
         {
-            check.ReadOnly = busy; // the grid itself stays usable, to filter and play videos meanwhile
+            check.ReadOnly = busy; // the grid itself stays usable, to sort and play videos meanwhile
         }
         _btnCancel.Enabled = busy;
         _btnCompress.Enabled = !busy && _table.Columns.Count > 0 && CheckedVideos().Count > 0;
