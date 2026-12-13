@@ -35,5 +35,8 @@
 publish/
 *.pubxml
 
-# Claude Code
-.claude/
+# Claude Code (project setup is shared, personal files are not)
+.claude/*
+!.claude/settings.json
+!.claude/agents/
+!.claude/skills/

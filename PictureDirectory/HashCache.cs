@@ -4,7 +4,7 @@ namespace PictureDirectory;
 
 /// <summary>
 /// Persistent SHA-256 cache for library files, keyed by path + size + last-write time, so
-/// re-scanning a large library (e.g. D:\Pictures) only hashes files that are new or changed.
+/// re-scanning a large library (e.g. C:\Photos) only hashes files that are new or changed.
 /// Stored inside the library itself, as <c>&lt;library&gt;\_hash-cache.tsv</c>. Without a library
 /// the cache lives only in memory.
 /// </summary>
