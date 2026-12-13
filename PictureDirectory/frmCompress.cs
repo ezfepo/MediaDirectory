@@ -1,5 +1,7 @@
 using System.Data;
-using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace PictureDirectory;
 
@@ -8,6 +10,10 @@ internal sealed class frmCompress : Form
 {
     private const string Checked = "Compress";
     private const string Index = "Index";
+    private const string Seconds = "Seconds";
+    private const string LogFileName = "_picturedirectory-compression.csv";
+    private const uint KeepAwake = 0x80000001; // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    private const uint AllowSleep = 0x80000000; // ES_CONTINUOUS
 
     private readonly TextBox _txtFolder = new() { Width = 520 };
     private readonly Button _btnSelect = new() { Text = "Select", AutoSize = true };
@@ -33,6 +39,8 @@ internal sealed class frmCompress : Form
         SelectionMode = DataGridViewSelectionMode.FullRowSelect,
         BackgroundColor = SystemColors.Window,
     };
+    private readonly GridFilterRow _filters;
+    private readonly Button _btnClearFilters = new() { Text = "Clear filters", AutoSize = true };
     private readonly Button _btnCheckAll = new() { Text = "Check all candidates", AutoSize = true };
     private readonly Button _btnUncheckAll = new() { Text = "Uncheck all", AutoSize = true };
     private readonly Button _btnCheckSelected = new() { Text = "Check selected rows", AutoSize = true };
@@ -64,16 +72,24 @@ internal sealed class frmCompress : Form
         top.Controls.AddRange([_btnSelect, _txtFolder, _chkSubfolders, lblMbps, _numMbps, _btnScan]);
 
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(3) };
-        actions.Controls.AddRange([_btnCheckAll, _btnUncheckAll, _btnCheckSelected, _chkFast, _btnCompress, _btnCancel]);
+        actions.Controls.AddRange([_btnClearFilters, _btnCheckAll, _btnUncheckAll, _btnCheckSelected, _chkFast, _btnCompress, _btnCancel]);
 
         _lblSpace.Font = new Font(Font, FontStyle.Bold);
-        Controls.AddRange([_grid, top, _lblTotals, _lblSpace, actions, _lblStatus, _progress]);
+        _filters = new GridFilterRow(_grid);
+        _filters.Filtered += (_, _) => UpdateTotals();
+        Controls.AddRange([_grid, _filters, top, _lblTotals, _lblSpace, actions, _lblStatus, _progress]);
         Activated += (_, _) => UpdateTotals(); // free space may have changed, e.g. after deleting _originals
 
         _btnSelect.Click += (_, _) => SelectFolder();
         _btnScan.Click += async (_, _) => await ScanAsync();
         _btnCheckAll.Click += (_, _) => SetChecked(row => Video(row).State == VideoState.Candidate, true);
         _btnUncheckAll.Click += (_, _) => SetChecked(_ => true, false);
+        _btnClearFilters.Click += (_, _) => _filters.Clear();
+        VideoMenu.Attach(_grid, row => VideoAt(row).Path, menu =>
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Check selected rows", null, (_, _) => CheckSelected()).Enabled = _cancellation is null;
+        });
         _btnCheckSelected.Click += (_, _) => CheckSelected();
         _btnCompress.Click += async (_, _) => await CompressAsync();
         _btnCancel.Click += (_, _) => _cancellation?.Cancel();
@@ -130,7 +146,7 @@ internal sealed class frmCompress : Form
             _videos = await Task.Run(() => VideoCompressor.ScanAsync(root, subfolders, mbps, progress, token), token);
             _scannedRoot = Path.GetFullPath(root);
             Fill();
-            _lblStatus.Text = $"{_videos.Count} videos, {_videos.Count(v => v.State == VideoState.Candidate)} worth compressing. Double-click a row to play it.";
+            _lblStatus.Text = $"{_videos.Count} videos, {_videos.Count(v => v.State == VideoState.Candidate)} worth compressing. Double-click a row to play it, right-click for more.";
         });
     }
 
@@ -149,6 +165,7 @@ internal sealed class frmCompress : Form
         table.Columns.Add("Saves MB", typeof(double));
         table.Columns.Add("Status", typeof(string));
         table.Columns.Add(Index, typeof(int));
+        table.Columns.Add(Seconds, typeof(double));
 
         for (int i = 0; i < _videos.Count; i++)
         {
@@ -172,7 +189,8 @@ internal sealed class frmCompress : Form
                     VideoState.Hdr => "HDR, skipped",
                     _ => "unreadable",
                 },
-                i);
+                i,
+                Math.Round(v.Seconds, 1));
         }
 
         table.DefaultView.Sort = "[Saves MB] DESC";
@@ -187,6 +205,8 @@ internal sealed class frmCompress : Form
 
         _grid.Columns["File"]!.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         _grid.Columns[Index]!.Visible = false;
+        _grid.Columns[Seconds]!.Visible = false;
+        _filters.Build(table, ["Resolution", "Status"], new() { ["Duration"] = Seconds });
         UpdateTotals();
     }
 
@@ -194,12 +214,13 @@ internal sealed class frmCompress : Form
 
     private void SetChecked(Func<DataRow, bool> filter, bool value)
     {
-        foreach (DataRow row in _table.Rows)
+        // Checking applies to what the filters show; unchecking applies to everything.
+        IEnumerable<DataRow> rows = value
+            ? _table.DefaultView.Cast<DataRowView>().Select(r => r.Row)
+            : _table.Rows.Cast<DataRow>();
+        foreach (DataRow row in rows.Where(filter).ToArray())
         {
-            if (filter(row))
-            {
-                row[Checked] = value;
-            }
+            row[Checked] = value;
         }
 
         _grid.Refresh();
@@ -239,6 +260,17 @@ internal sealed class frmCompress : Form
         _lblTotals.Text =
             $"Checked: {selected.Count} videos, {Gigabytes(size)} → about {Gigabytes(estimated)} (saves {Gigabytes(size - estimated)}).   " +
             $"All candidates would save about {Gigabytes(possible)}.";
+        int hidden = _table.Rows.Cast<DataRow>().Count(r => r[Checked] is true) -
+                     _table.DefaultView.Cast<DataRowView>().Count(r => r.Row[Checked] is true);
+        if (_table.DefaultView.Count < _table.Rows.Count)
+        {
+            _lblTotals.Text += $"   Showing {_table.DefaultView.Count} of {_table.Rows.Count}.";
+        }
+
+        if (hidden > 0)
+        {
+            _lblTotals.Text += $"   {hidden} checked but hidden by the filters will NOT be compressed.";
+        }
         UpdateSpace(selected);
         _btnCompress.Enabled = selected.Count > 0 && _cancellation is null;
     }
@@ -309,12 +341,35 @@ internal sealed class frmCompress : Form
         // Record compressed originals where the duplicate check will read them.
         string library = _libraryRoot.Length > 0 && Directory.Exists(_libraryRoot) ? Path.GetFullPath(_libraryRoot) : _scannedRoot;
         bool fast = _chkFast.Checked;
+        string logPath = Path.Combine(_scannedRoot, LogFileName);
+        while (selected.Count > 0)
+        {
+            (int done, long saved, bool cancelled, List<CompressFailure> failures) =
+                await RunBatchAsync(selected, library, fast, logPath);
+            _lblStatus.Text = $"Compressed {done} of {selected.Count}.";
+
+            using var result = new frmCompressResult(selected.Count, done, saved, cancelled, failures, _scannedRoot, logPath);
+            result.Icon = Icon;
+            if (result.ShowDialog(this) != DialogResult.Retry)
+            {
+                break;
+            }
+
+            selected = failures.Select(f => f.Video).ToList();
+        }
+    }
+
+    private async Task<(int Done, long Saved, bool Cancelled, List<CompressFailure> Failures)> RunBatchAsync(
+        List<VideoInfo> selected, string library, bool fast, string logPath)
+    {
         int done = 0;
         long saved = 0;
-        List<string> failures = [];
+        bool cancelled = false;
+        List<CompressFailure> failures = [];
 
         await RunBusyAsync(async token =>
         {
+            using CancellationTokenRegistration registration = token.Register(() => cancelled = true);
             string encoder = VideoCompressor.PickEncoder();
             double total = selected.Sum(v => v.Seconds);
             double finished = 0;
@@ -330,39 +385,89 @@ internal sealed class frmCompress : Form
 
                 try
                 {
-                    var (_, size) = await Task.Run(
+                    var (newPath, size) = await Task.Run(
                         () => VideoCompressor.CompressAsync(video, _scannedRoot, library, encoder, fast, progress, token), token);
                     saved += video.Size - size;
                     done++;
-                    MarkDone(video, size);
+                    MarkDone(video, newPath, size);
+                    Log(logPath, video, "compressed", size, "");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    failures.Add($"{name}: {ex.Message}");
+                    var failure = new CompressFailure(video, Explain(ex), ex.Message);
+                    failures.Add(failure);
+                    MarkFailed(failure);
+                    Log(logPath, video, failure.Reason, video.Size, failure.Detail);
                 }
 
                 finished += video.Seconds;
             }
         });
 
-        string summary = $"Compressed: {done} of {selected.Count}. Saved {Gigabytes(saved)} once {VideoCompressor.OriginalsFolder} is deleted.";
-        if (failures.Count > 0)
-        {
-            summary += $"{Environment.NewLine}{Environment.NewLine}Not compressed ({failures.Count}):{Environment.NewLine}" +
-                       string.Join(Environment.NewLine, failures.Take(15));
-        }
-
-        _lblStatus.Text = summary.Split(Environment.NewLine)[0];
-        MessageBox.Show(this, summary, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return (done, saved, cancelled, failures);
     }
 
-    private void MarkDone(VideoInfo video, long newSize)
+    private static string Explain(Exception ex) => ex.Message switch
+    {
+        var m when m.Contains("not smaller") => "Already efficient: the new copy was not smaller",
+        var m when m.Contains("does not match") => "The new copy lost length or sound, so it was discarded",
+        var m when m.Contains("disk space") => "Not enough free disk space",
+        var m when m.Contains("already exists") => "Another file with the new name already exists",
+        var m when m.StartsWith("ffmpeg failed", StringComparison.Ordinal) => "The encoder failed twice on this video",
+        _ => "Could not be processed",
+    };
+
+    private static void Log(string path, VideoInfo video, string result, long sizeAfter, string detail)
+    {
+        static string Csv(string value) => $"\"{value.Replace("\"", "\"\"")}\"";
+
+        string line = string.Join(';',
+            DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            Csv(video.Path), Csv(result), video.Size, sizeAfter, Csv(detail)) + Environment.NewLine;
+
+        // The second file takes the lines while the log is locked, e.g. open in Excel.
+        foreach (string target in new[] { path, Path.ChangeExtension(path, null) + " (2).csv" })
+        {
+            try
+            {
+                if (!File.Exists(target))
+                {
+                    File.WriteAllText(target, $"date;file;result;bytes before;bytes after;detail{Environment.NewLine}", new UTF8Encoding(true));
+                }
+
+                File.AppendAllText(target, line);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The log is best-effort: it must never stop the run.
+            }
+        }
+    }
+
+    private void MarkFailed(CompressFailure failure)
+    {
+        foreach (DataRow row in _table.Rows)
+        {
+            if (Video(row) == failure.Video)
+            {
+                row["Status"] = $"failed: {failure.Reason}";
+                break;
+            }
+        }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint flags);
+
+    private void MarkDone(VideoInfo video, string newPath, long newSize)
     {
         foreach (DataRow row in _table.Rows)
         {
             if (Video(row) == video)
             {
-                _videos[(int)row[Index]] = video with { State = VideoState.AlreadySmall, EstimatedSize = video.Size };
+                _videos[(int)row[Index]] = video with { Path = newPath, State = VideoState.AlreadySmall, EstimatedSize = video.Size };
+                row["File"] = Path.GetRelativePath(_scannedRoot, newPath);
                 row[Checked] = false;
                 row["Estimated MB"] = Megabytes(newSize);
                 row["Status"] = $"done, was {Megabytes(video.Size)} MB";
@@ -377,6 +482,7 @@ internal sealed class frmCompress : Form
     {
         _cancellation = new CancellationTokenSource();
         SetBusy(true);
+        _ = SetThreadExecutionState(KeepAwake); // an idle PC would otherwise go to standby mid-run
         try
         {
             await work(_cancellation.Token);
@@ -394,6 +500,7 @@ internal sealed class frmCompress : Form
             _cancellation.Dispose();
             _cancellation = null;
             _progress.Value = 0;
+            _ = SetThreadExecutionState(AllowSleep);
             SetBusy(false);
         }
     }
@@ -401,22 +508,22 @@ internal sealed class frmCompress : Form
     private void SetBusy(bool busy)
     {
         _btnSelect.Enabled = _btnScan.Enabled = _txtFolder.Enabled = _numMbps.Enabled = _chkSubfolders.Enabled = !busy;
-        _btnCheckAll.Enabled = _btnUncheckAll.Enabled = _btnCheckSelected.Enabled = _grid.Enabled = _chkFast.Enabled = !busy;
+        _btnCheckAll.Enabled = _btnUncheckAll.Enabled = _btnCheckSelected.Enabled = _chkFast.Enabled = !busy;
+        if (_grid.Columns[Checked] is { } check)
+        {
+            check.ReadOnly = busy; // the grid itself stays usable, to filter and play videos meanwhile
+        }
         _btnCancel.Enabled = busy;
         _btnCompress.Enabled = !busy && _table.Columns.Count > 0 && CheckedVideos().Count > 0;
     }
 
+    private VideoInfo VideoAt(int rowIndex) => Video(((DataRowView)_grid.Rows[rowIndex].DataBoundItem!).Row);
+
     private void Play(int rowIndex)
     {
-        if (rowIndex < 0)
+        if (rowIndex >= 0)
         {
-            return;
-        }
-
-        string path = _videos[(int)((DataRowView)_grid.Rows[rowIndex].DataBoundItem!).Row[Index]].Path;
-        if (File.Exists(path))
-        {
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            VideoMenu.Play(VideoAt(rowIndex).Path);
         }
     }
 

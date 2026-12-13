@@ -46,7 +46,15 @@ Order: duplicates → classifier → doubtful → date folder.
 resolution, duration, size, current Mbps, the target for its size and the estimated saving. Check rows (or
 **Check all candidates**) and press **Compress checked**. While you check videos, the window shows the
 space the copies need, the free space on that drive and whether it is enough. **Fast mode** uses a faster
-encoder preset: about a third less time for the same size, with slightly lower quality. Videos are re-encoded to H.265 with the Intel
+encoder preset: about a third less time for the same size, with slightly lower quality.
+
+While compressing, the app asks Windows not to go to standby. At the end a result window lists the videos
+that were left as they were, why, and a button to retry them; every video is also logged to
+`_picturedirectory-compression.csv` in the scanned folder.
+
+Each column has a filter box (text, or `> 100` / `< 5` for numbers); **Check all candidates** only checks
+the rows shown, and checked rows hidden by a filter are not compressed. Right-click a video to play it or
+its original, or to show either one in its folder. Videos are re-encoded to H.265 with the Intel
 hardware encoder when available (`libx265` otherwise, much slower).
 
 - The target is 6 Mbps for 1080p (adjustable), 3 for 720p, 1.8 below that, 10 for 1440p, 16 for 4K, and

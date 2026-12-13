@@ -94,6 +94,39 @@ internal static class VideoCompressor
     public static long RequiredSpace(IReadOnlyCollection<VideoInfo> videos) =>
         videos.Count == 0 ? 0 : videos.Sum(v => v.EstimatedSize) + videos.Max(v => v.EstimatedSize) + SpareBytes;
 
+    /// <summary>
+    /// The original that a compressed video replaced, looked for in the <see cref="OriginalsFolder"/> of
+    /// every folder above it (the folder that was scanned is one of them). Null if there is none.
+    /// </summary>
+    public static string? FindOriginal(string path)
+    {
+        string name = System.IO.Path.GetFileNameWithoutExtension(path);
+        for (var folder = new FileInfo(path).Directory; folder is not null; folder = folder.Parent)
+        {
+            string originals = System.IO.Path.Combine(folder.FullName, OriginalsFolder,
+                System.IO.Path.GetRelativePath(folder.FullName, System.IO.Path.GetDirectoryName(path)!));
+            if (!Directory.Exists(originals))
+            {
+                continue;
+            }
+
+            string same = System.IO.Path.Combine(originals, System.IO.Path.GetFileName(path));
+            if (File.Exists(same))
+            {
+                return same;
+            }
+
+            // .avi, .mpg and .3gp originals were replaced by an .mp4.
+            if (Directory.EnumerateFiles(originals, name + ".*")
+                    .FirstOrDefault(f => System.IO.Path.GetFileNameWithoutExtension(f) == name) is { } other)
+            {
+                return other;
+            }
+        }
+
+        return null;
+    }
+
     public static bool IsToolAvailable()
     {
         try
@@ -221,7 +254,31 @@ internal static class VideoCompressor
 
         try
         {
-            await EncodeAsync(video, tempPath, encoder, fast, progress, token);
+            async Task Encode(int kbps)
+            {
+                try
+                {
+                    await EncodeAsync(video, tempPath, encoder, fast, kbps, progress, token);
+                }
+                catch (InvalidDataException)
+                {
+                    // The hardware encoder sometimes fails for no reason of the file's (e.g. around standby).
+                    await Task.Delay(3000, token);
+                    await EncodeAsync(video, tempPath, encoder, fast, kbps, progress, token);
+                }
+            }
+
+            await Encode(video.TargetKbps);
+
+            // Some phone videos declare a frame rate far above the real one (120 for a 30 fps clip), and the
+            // encoder may then spend only a fraction of the target on them. That shows in the size of the copy,
+            // so only then encode again asking for proportionally more.
+            double declaredRatio = video.AverageFps > 0 ? video.NominalFps / video.AverageFps : 1;
+            long firstSize = new FileInfo(tempPath).Length;
+            if (declaredRatio > 1.2 && firstSize > 0 && firstSize < video.EstimatedSize / 2)
+            {
+                await Encode((int)(video.TargetKbps * Math.Min(declaredRatio, (double)video.EstimatedSize / firstSize)));
+            }
 
             VideoInfo result = await ProbeAsync(tempPath, DefaultMbps, token);
             if (result.State == VideoState.Unreadable ||
@@ -242,20 +299,29 @@ internal static class VideoCompressor
 
             string hash = HashCache.ComputeHash(source);
             string backup = System.IO.Path.Combine(root, OriginalsFolder, System.IO.Path.GetRelativePath(root, source));
+            // Recorded before anything moves: if the list cannot be written, the video is left alone.
+            File.AppendAllText(System.IO.Path.Combine(listRoot, CompressedListFileName),
+                $"{video.Size}\t{hash}\t{source}{Environment.NewLine}", Encoding.UTF8);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(backup)!);
             File.Move(source, backup); // never overwrites: an existing backup makes this fail
             try
             {
                 File.Move(tempPath, finalPath);
             }
-            catch
+            catch (Exception ex)
             {
-                File.Move(backup, source);
+                try
+                {
+                    File.Move(backup, source);
+                }
+                catch (Exception undo) when (undo is IOException or UnauthorizedAccessException)
+                {
+                    throw new IOException($"the original could not be put back and is now at {backup}", ex);
+                }
+
                 throw;
             }
 
-            File.AppendAllText(System.IO.Path.Combine(listRoot, CompressedListFileName),
-                $"{video.Size}\t{hash}\t{source}{Environment.NewLine}", Encoding.UTF8);
             return (finalPath, result.Size);
         }
         finally
@@ -285,15 +351,8 @@ internal static class VideoCompressor
     }
 
     private static async Task EncodeAsync(
-        VideoInfo video, string output, string encoder, bool fast, IProgress<double>? progress, CancellationToken token)
+        VideoInfo video, string output, string encoder, bool fast, int kbps, IProgress<double>? progress, CancellationToken token)
     {
-        // Phone videos often declare a frame rate far above the real one (slow motion: 120 vs 30).
-        // The encoder budgets bits per declared frame, so compensate or it gets a fraction of the target.
-        double correction = video.AverageFps > 0 && video.NominalFps > 1.2 * video.AverageFps
-            ? video.NominalFps / video.AverageFps
-            : 1;
-        int kbps = (int)(video.TargetKbps * correction);
-
         List<string> arguments =
         [
             "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", video.Path,
@@ -302,7 +361,7 @@ internal static class VideoCompressor
             "-c:v", encoder, "-preset", fast ? "veryfast" : encoder == "hevc_qsv" ? "slow" : "medium",
             "-b:v", $"{kbps}k", "-maxrate", $"{kbps * 5 / 3}k", "-bufsize", $"{kbps * 2}k",
             "-pix_fmt", encoder == "hevc_qsv" ? "nv12" : "yuv420p",
-            "-fps_mode", "passthrough",
+            "-fps_mode", "passthrough", // every frame keeps its own time, also in variable-rate videos
         ];
 
         arguments.AddRange(video.AudioCodec is "aac" or "mp3"
@@ -332,7 +391,7 @@ internal static class VideoCompressor
             await process.WaitForExitAsync(token);
             if (process.ExitCode != 0)
             {
-                string message = (await errors).Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? "unknown error";
+                string message = (await errors).Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? "unknown error";
                 throw new InvalidDataException($"ffmpeg failed: {message}");
             }
         }
