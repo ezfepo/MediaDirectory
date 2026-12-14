@@ -23,7 +23,7 @@ internal sealed class frmCompressResult : Form
 
     public frmCompressResult(
         int selected, int compressed, long savedBytes, bool cancelled,
-        IReadOnlyList<CompressFailure> failures, string root, string logPath)
+        IReadOnlyList<CompressFailure> failures, string root, string logPath, bool anyConverted)
     {
         Text = "Compression result";
         ClientSize = new Size(1000, failures.Count > 0 ? 520 : 200);
@@ -35,19 +35,21 @@ internal sealed class frmCompressResult : Form
         int notTried = selected - compressed - failures.Count;
         var headline = new Label
         {
-            Text = $"{(cancelled ? "Cancelled. " : "")}{compressed:N0} of {selected:N0} videos compressed",
+            Text = $"{(cancelled ? "Cancelled. " : "")}{compressed:N0} of {selected:N0} videos {(anyConverted ? "done" : "compressed")}",
             Font = new Font(Font.FontFamily, 16, FontStyle.Bold),
             AutoSize = true,
         };
 
         List<string> lines =
         [
-            $"Space you will free by deleting {VideoCompressor.OriginalsFolder}: {savedBytes / 1073741824.0:N1} GB (from this run).",
+            anyConverted && savedBytes < 100_000_000
+                ? $"The originals are in {VideoCompressor.OriginalsFolder}. Converted videos take about the same space as before."
+                : $"Space you will free by deleting {VideoCompressor.OriginalsFolder}: {savedBytes / 1073741824.0:N1} GB (from this run).",
             $"Play a few videos first: deleting that folder cannot be undone.",
         ];
         if (failures.Count > 0)
         {
-            lines.Add($"{failures.Count:N0} could not be compressed. Their originals are where they were, unchanged:");
+            lines.Add($"{failures.Count:N0} could not be processed. Their originals are where they were, unchanged:");
         }
 
         if (notTried > 0)

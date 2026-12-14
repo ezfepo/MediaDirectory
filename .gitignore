@@ -33,6 +33,7 @@
 
 # Publish output
 publish/
+artifacts/
 *.pubxml
 
 # Claude Code (project setup is shared, personal files are not)

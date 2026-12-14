@@ -43,9 +43,10 @@ internal sealed class frmCompress : Form
     private readonly GridFilterRow _filters;
     private readonly Button _btnClearFilters = new() { Text = "Clear filters", AutoSize = true };
     private readonly Button _btnCheckAll = new() { Text = "Check all candidates", AutoSize = true };
+    private readonly Button _btnCheckConvert = new() { Text = "Check all to convert", AutoSize = true };
     private readonly Button _btnUncheckAll = new() { Text = "Uncheck all", AutoSize = true };
     private readonly Button _btnCheckSelected = new() { Text = "Check selected rows", AutoSize = true };
-    private readonly Button _btnCompress = new() { Text = "Compress checked", AutoSize = true, Enabled = false };
+    private readonly Button _btnCompress = new() { Text = "Compress / convert checked", AutoSize = true, Enabled = false };
     private readonly Button _btnCancel = new() { Text = "Cancel", AutoSize = true, Enabled = false };
     private readonly Label _lblTotals = new() { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(6) };
     private readonly Label _lblSpace = new() { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(6, 0, 6, 6) };
@@ -75,7 +76,7 @@ internal sealed class frmCompress : Form
         var settings = Row(DockStyle.Top, _txtFolder, lblFolder, _txtFolder, _btnSelect, _chkSubfolders, lblMbps, _numMbps, _btnScan);
 
         var spacer = new Panel { Height = 1 };
-        var selection = Row(DockStyle.Top, spacer, _btnCheckAll, _btnCheckSelected, _btnUncheckAll, spacer, _btnClearFilters);
+        var selection = Row(DockStyle.Top, spacer, _btnCheckAll, _btnCheckConvert, _btnCheckSelected, _btnUncheckAll, spacer, _btnClearFilters);
 
         var gap = new Panel { Height = 1 };
         var actions = Row(DockStyle.Bottom, gap, gap, _chkFast, _btnCompress, _btnCancel);
@@ -95,6 +96,7 @@ internal sealed class frmCompress : Form
         _btnSelect.Click += (_, _) => SelectFolder();
         _btnScan.Click += async (_, _) => await ScanAsync();
         _btnCheckAll.Click += (_, _) => SetChecked(row => Video(row).State == VideoState.Candidate, true);
+        _btnCheckConvert.Click += (_, _) => SetChecked(row => Video(row).State == VideoState.Convert, true);
         _btnUncheckAll.Click += (_, _) => SetChecked(_ => true, false);
         _btnClearFilters.Click += (_, _) => _filters.Clear();
         VideoMenu.Attach(_grid, row => VideoAt(row).Path, menu =>
@@ -180,7 +182,7 @@ internal sealed class frmCompress : Form
             _videos = await Task.Run(() => VideoCompressor.ScanAsync(root, subfolders, mbps, progress, token), token);
             _scannedRoot = Path.GetFullPath(root);
             Fill();
-            _lblStatus.Text = $"{_videos.Count} videos, {_videos.Count(v => v.State == VideoState.Candidate)} worth compressing. Double-click a row to play it, right-click for more.";
+            _lblStatus.Text = $"{_videos.Count} videos, {_videos.Count(v => v.State == VideoState.Candidate)} worth compressing, {_videos.Count(v => v.State == VideoState.Convert)} to convert to mp4. Double-click a row to play it, right-click for more.";
         });
     }
 
@@ -264,6 +266,7 @@ internal sealed class frmCompress : Form
                     VideoState.Candidate => "worth compressing",
                     VideoState.AlreadySmall => "already small",
                     VideoState.Hdr => "HDR, skipped",
+                    VideoState.Convert => "convert to mp4",
                     _ => "unreadable",
                 },
                 i,
@@ -312,15 +315,17 @@ internal sealed class frmCompress : Form
             .ToArray();
         foreach (DataRow row in rows)
         {
-            row[Checked] = Video(row).State == VideoState.Candidate;
+            row[Checked] = CanProcess(Video(row));
         }
 
         UpdateTotals();
     }
 
+    private static bool CanProcess(VideoInfo video) => video.State is VideoState.Candidate or VideoState.Convert;
+
     private List<VideoInfo> CheckedVideos() =>
         _table.DefaultView.Cast<DataRowView>()
-            .Where(r => r.Row[Checked] is true && Video(r.Row).State == VideoState.Candidate)
+            .Where(r => r.Row[Checked] is true && CanProcess(Video(r.Row)))
             .Select(r => Video(r.Row))
             .ToList();
 
@@ -402,9 +407,15 @@ internal sealed class frmCompress : Form
             return;
         }
 
+        int converting = selected.Count(v => v.State == VideoState.Convert);
+        string what = string.Join(" and ", new[]
+        {
+            selected.Count > converting ? $"compress {selected.Count - converting} videos" : null,
+            converting > 0 ? $"convert {converting} videos to mp4" : null,
+        }.OfType<string>());
         string question =
-            $"Compress {selected.Count} videos?{Environment.NewLine}{Environment.NewLine}" +
-            $"Each original is moved to {VideoCompressor.OriginalsFolder} inside {_scannedRoot} and the smaller copy takes its place. " +
+            $"{char.ToUpperInvariant(what[0])}{what[1..]}?{Environment.NewLine}{Environment.NewLine}" +
+            $"Each original is moved to {VideoCompressor.OriginalsFolder} inside {_scannedRoot} and the new copy takes its place. " +
             "Nothing is deleted: disk space is freed only when you delete that folder yourself.";
         if (FreeSpace() is { } free && free < VideoCompressor.RequiredSpace(selected))
         {
@@ -424,9 +435,10 @@ internal sealed class frmCompress : Form
         {
             (int done, long saved, bool cancelled, List<CompressFailure> failures) =
                 await RunBatchAsync(selected, library, fast, logPath);
-            _lblStatus.Text = $"Compressed {done} of {selected.Count}.";
+            _lblStatus.Text = $"Done {done} of {selected.Count}.";
 
-            using var result = new frmCompressResult(selected.Count, done, saved, cancelled, failures, _scannedRoot, logPath);
+            bool anyConverted = selected.Any(v => v.State == VideoState.Convert);
+            using var result = new frmCompressResult(selected.Count, done, saved, cancelled, failures, _scannedRoot, logPath, anyConverted);
             result.Icon = Icon;
             if (result.ShowDialog(this) != DialogResult.Retry)
             {
@@ -456,7 +468,8 @@ internal sealed class frmCompress : Form
             {
                 token.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(video.Path);
-                _lblStatus.Text = $"Compressing {done + failures.Count + 1} of {selected.Count} ({encoder}{(fast ? ", fast" : "")}): {name}";
+                bool convert = video.State == VideoState.Convert;
+                _lblStatus.Text = $"{(convert ? "Converting" : "Compressing")} {done + failures.Count + 1} of {selected.Count} ({(convert ? "mp4" : encoder)}{(fast ? ", fast" : "")}): {name}";
                 double before = finished;
                 var progress = new Progress<double>(share =>
                     _progress.Value = (int)Math.Clamp((before + share * video.Seconds) / total * 100, 0, 100));
@@ -468,7 +481,7 @@ internal sealed class frmCompress : Form
                     saved += video.Size - size;
                     done++;
                     MarkDone(video, newPath, size);
-                    Log(logPath, video, "compressed", size, "");
+                    Log(logPath, video, convert ? "converted to mp4" : "compressed", size, "");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -490,8 +503,9 @@ internal sealed class frmCompress : Form
         var m when m.Contains("not smaller") => "Already efficient: the new copy was not smaller",
         var m when m.Contains("does not match") => "The new copy lost length or sound, so it was discarded",
         var m when m.Contains("disk space") => "Not enough free disk space",
+        var m when m.Contains("already holds") => "An original with this name is already in _originals",
         var m when m.Contains("already exists") => "Another file with the new name already exists",
-        var m when m.StartsWith("ffmpeg failed", StringComparison.Ordinal) => "The encoder failed twice on this video",
+        var m when m.StartsWith("ffmpeg failed", StringComparison.Ordinal) => "The encoder failed on this video",
         _ => "Could not be processed",
     };
 
@@ -548,7 +562,7 @@ internal sealed class frmCompress : Form
                 row["File"] = Path.GetRelativePath(_scannedRoot, newPath);
                 row[Checked] = false;
                 row["Estimated MB"] = Megabytes(newSize);
-                row["Status"] = $"done, was {Megabytes(video.Size)} MB";
+                row["Status"] = video.State == VideoState.Convert ? "converted to mp4" : $"done, was {Megabytes(video.Size)} MB";
                 break;
             }
         }
@@ -586,7 +600,7 @@ internal sealed class frmCompress : Form
     private void SetBusy(bool busy)
     {
         _btnSelect.Enabled = _btnScan.Enabled = _txtFolder.Enabled = _numMbps.Enabled = _chkSubfolders.Enabled = !busy;
-        _btnCheckAll.Enabled = _btnUncheckAll.Enabled = _btnCheckSelected.Enabled = _chkFast.Enabled = !busy;
+        _btnCheckConvert.Enabled = _btnCheckAll.Enabled = _btnUncheckAll.Enabled = _btnCheckSelected.Enabled = _chkFast.Enabled = !busy;
         _btnClearFilters.Enabled = _filters.Enabled = !busy;
         if (_grid.Columns[Checked] is { } check)
         {

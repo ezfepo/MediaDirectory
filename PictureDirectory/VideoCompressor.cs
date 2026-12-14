@@ -12,6 +12,8 @@ internal enum VideoState
     AlreadySmall,
     Hdr,
     Unreadable,
+    /// <summary>Not worth compressing, but not an MP4: it can be turned into one.</summary>
+    Convert,
 }
 
 /// <summary>What a scan found out about one video.</summary>
@@ -26,7 +28,8 @@ internal sealed record VideoInfo(
     string AudioCodec,
     int TargetKbps,
     long EstimatedSize,
-    VideoState State)
+    VideoState State,
+    string VideoCodec = "")
 {
     public double Mbps => Seconds > 0 ? Size * 8 / Seconds / 1_000_000 : 0;
 
@@ -64,6 +67,12 @@ internal static class VideoCompressor
 
     /// <summary>Extensions that can hold the H.265 output; anything else becomes .mp4.</summary>
     private static readonly string[] KeptExtensions = [".mp4", ".mov", ".m4v", ".mkv"];
+
+    /// <summary>Containers that already are MP4, so there is nothing to convert.</summary>
+    private static readonly string[] Mp4Extensions = [".mp4", ".m4v"];
+
+    /// <summary>Video codecs that play fine inside an MP4 as they are, so converting does not re-encode them.</summary>
+    private static readonly string[] CopiedCodecs = ["h264", "hevc"];
 
     /// <summary>Target video bitrate. <paramref name="mbps1080"/> is for 1080p; other sizes scale from it.</summary>
     public static int TargetKbps(int width, int height, double averageFps, double mbps1080)
@@ -205,10 +214,12 @@ internal static class VideoCompressor
             bool hdr = Text(v, "color_transfer") is "smpte2084" or "arib-std-b67" || Text(v, "pix_fmt").Contains("10");
             VideoState state = hdr ? VideoState.Hdr
                 : estimated <= size * (1 - MinimumSavingShare) ? VideoState.Candidate
+                : !Mp4Extensions.Contains(System.IO.Path.GetExtension(path).ToLowerInvariant()) && FindOriginal(path) is null
+                    ? VideoState.Convert
                 : VideoState.AlreadySmall;
 
             return new VideoInfo(path, size, width, height, seconds, nominal, average, audio, target,
-                state == VideoState.Candidate ? estimated : size, state);
+                state == VideoState.Candidate ? estimated : size, state, Text(v, "codec_name"));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
@@ -223,7 +234,7 @@ internal static class VideoCompressor
             : "libx265";
 
     /// <summary>
-    /// Re-encodes one video and swaps it in. Returns the path of the new file and its size.
+    /// Re-encodes one video (or, in the <see cref="VideoState.Convert"/> state, turns it into an MP4) and swaps it in. Returns the path of the new file and its size.
     /// Throws, leaving the original where it was, if the result does not check out.
     /// </summary>
     public static async Task<(string Path, long Size)> CompressAsync(
@@ -233,7 +244,8 @@ internal static class VideoCompressor
         string folder = System.IO.Path.GetDirectoryName(source)!;
         string name = System.IO.Path.GetFileNameWithoutExtension(source);
         string extension = System.IO.Path.GetExtension(source);
-        bool keepExtension = KeptExtensions.Contains(extension.ToLowerInvariant());
+        bool convert = video.State == VideoState.Convert;
+        bool keepExtension = !convert && KeptExtensions.Contains(extension.ToLowerInvariant());
         string finalPath = keepExtension ? source : System.IO.Path.Combine(folder, name + ".mp4");
 
         if (!keepExtension && File.Exists(finalPath))
@@ -268,14 +280,21 @@ internal static class VideoCompressor
                 }
             }
 
-            await Encode(video.TargetKbps);
+            if (convert)
+            {
+                await ConvertAsync(video, tempPath, fast, progress, token);
+            }
+            else
+            {
+                await Encode(video.TargetKbps);
+            }
 
             // Some phone videos declare a frame rate far above the real one (120 for a 30 fps clip), and the
             // encoder may then spend only a fraction of the target on them. That shows in the size of the copy,
             // so only then encode again asking for proportionally more.
             double declaredRatio = video.AverageFps > 0 ? video.NominalFps / video.AverageFps : 1;
             long firstSize = new FileInfo(tempPath).Length;
-            if (declaredRatio > 1.2 && firstSize > 0 && firstSize < video.EstimatedSize / 2)
+            if (!convert && declaredRatio > 1.2 && firstSize > 0 && firstSize < video.EstimatedSize / 2)
             {
                 await Encode((int)(video.TargetKbps * Math.Min(declaredRatio, (double)video.EstimatedSize / firstSize)));
             }
@@ -288,7 +307,7 @@ internal static class VideoCompressor
                 throw new InvalidDataException("the compressed copy does not match the original (duration or audio)");
             }
 
-            if (result.Size >= video.Size)
+            if (!convert && result.Size >= video.Size)
             {
                 throw new InvalidDataException("the compressed copy is not smaller");
             }
@@ -299,6 +318,11 @@ internal static class VideoCompressor
 
             string hash = HashCache.ComputeHash(source);
             string backup = System.IO.Path.Combine(root, OriginalsFolder, System.IO.Path.GetRelativePath(root, source));
+            if (File.Exists(backup))
+            {
+                throw new IOException($"{OriginalsFolder} already holds an original with this name");
+            }
+
             // Recorded before anything moves: if the list cannot be written, the video is left alone.
             File.AppendAllText(System.IO.Path.Combine(listRoot, CompressedListFileName),
                 $"{video.Size}\t{hash}\t{source}{Environment.NewLine}", Encoding.UTF8);
@@ -364,17 +388,68 @@ internal static class VideoCompressor
             "-fps_mode", "passthrough", // every frame keeps its own time, also in variable-rate videos
         ];
 
-        arguments.AddRange(video.AudioCodec is "aac" or "mp3"
-            ? ["-c:a", "copy"]
-            : ["-c:a", "aac", "-b:a", $"{AudioKbps}k"]);
+        arguments.AddRange(AudioArguments(video));
 
         if (!output.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase))
         {
-            arguments.AddRange(["-tag:v", "hvc1", "-movflags", "+faststart"]);
+            arguments.AddRange(["-tag:v", "hvc1", "-movflags", MovFlags(video)]);
         }
 
         arguments.Add(output);
+        await RunEncoderAsync(arguments, video.Seconds, progress, token);
+    }
 
+    /// <summary>
+    /// Writes an MP4 copy of the video. H.264 and H.265 pictures are copied untouched; older codecs are
+    /// re-encoded to H.264, which plays everywhere, at a quality that looks like the original.
+    /// </summary>
+    private static async Task ConvertAsync(
+        VideoInfo video, string output, bool fast, IProgress<double>? progress, CancellationToken token)
+    {
+        List<string> arguments =
+        [
+            "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", video.Path,
+            "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
+        ];
+
+        // AVI has no frame timestamps of its own to copy, so it is always re-encoded.
+        if (CopiedCodecs.Contains(video.VideoCodec) && !video.Path.EndsWith(".avi", StringComparison.OrdinalIgnoreCase))
+        {
+            arguments.AddRange(["-c:v", "copy"]);
+            if (video.VideoCodec == "hevc")
+            {
+                arguments.AddRange(["-tag:v", "hvc1"]);
+            }
+        }
+        else
+        {
+            arguments.AddRange(
+            [
+                "-vf", "bwdif=mode=send_frame:deint=interlaced,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "libx264", "-preset", fast ? "veryfast" : "slow", "-crf", "22",
+                "-pix_fmt", "yuv420p", "-fps_mode", "passthrough",
+            ]);
+        }
+
+        arguments.AddRange(video.AudioCodec == "ac3" ? ["-c:a", "copy"] : AudioArguments(video));
+        arguments.AddRange(["-movflags", MovFlags(video), output]);
+        await RunEncoderAsync(arguments, video.Seconds, progress, token);
+    }
+
+    /// <summary>
+    /// .mov files (iPhone) keep where and on what they were recorded in QuickTime keys, which are only written
+    /// with use_metadata_tags. Other sources must not get it: it would move their location out of the standard place.
+    /// </summary>
+    private static string MovFlags(VideoInfo video) =>
+        video.Path.EndsWith(".mov", StringComparison.OrdinalIgnoreCase) ? "+faststart+use_metadata_tags" : "+faststart";
+
+    private static string[] AudioArguments(VideoInfo video) => video.AudioCodec is "aac" or "mp3"
+        ? ["-c:a", "copy"]
+        : ["-c:a", "aac", "-b:a", $"{AudioKbps}k"];
+
+    private static async Task RunEncoderAsync(
+        List<string> arguments, double seconds, IProgress<double>? progress, CancellationToken token)
+    {
         using Process process = Start("ffmpeg", arguments);
         try
         {
@@ -384,7 +459,7 @@ internal static class VideoCompressor
                 if (line.StartsWith("out_time_us=", StringComparison.Ordinal) &&
                     long.TryParse(line["out_time_us=".Length..], out long microseconds))
                 {
-                    progress?.Report(Math.Clamp(microseconds / 1_000_000.0 / video.Seconds, 0, 1));
+                    progress?.Report(Math.Clamp(microseconds / 1_000_000.0 / seconds, 0, 1));
                 }
             }
 
