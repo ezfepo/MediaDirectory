@@ -10,7 +10,7 @@ subfolder, based on the earliest date it can determine for that file:
 - File creation / last-write / last-access timestamps
 - EXIF `DateTimeOriginal` metadata (for photos that have it)
 - A date embedded in the filename, for WhatsApp-style names (`IMG-20230115-...`,
-  `VID_20230115-...`, `VID-20230115-...`)
+  `VID_20230115-...`, `VID-20230115-...`), or `yyyyMMdd-WA` anywhere in the name (`null-20240512-WA0003.mp4`)
 
 The **earliest** of these wins, since any single signal can be wrong on its own — for
 example, a photo copied between drives loses its original timestamps, but its EXIF data
@@ -52,6 +52,9 @@ Videos that are not worth compressing and are not MP4 (`.3gp`, `.avi`, `.mov`, `
 **convert to mp4**; **Check all to convert** selects them. H.264 and H.265 pictures are copied without
 re-encoding; older codecs are re-encoded to H.264. The original goes to `_originals` as usual.
 
+Both compression and conversion keep the recording location and camera model, including those of `.mov`
+files from iPhones.
+
 While compressing, the app asks Windows not to go to standby. At the end a result window lists the videos
 that were left as they were, why, and a button to retry them; every video is also logged to
 `_picturedirectory-compression.csv` in the scanned folder.
@@ -84,6 +87,14 @@ dotnet run --project PictureDirectory/PictureDirectory.csproj
 ```
 
 Or open `PictureDirectory.slnx` in Visual Studio 2022+ and press F5.
+
+To get a copy to run outside the source tree:
+
+```sh
+dotnet publish PictureDirectory/PictureDirectory.csproj -c Release
+```
+
+The result is in `artifacts\release\` (64-bit; needs the .NET 10 Desktop Runtime).
 
 ## Usage
 

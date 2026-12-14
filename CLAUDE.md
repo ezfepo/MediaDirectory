@@ -30,7 +30,8 @@ earliest). It does not recurse into subdirectories.
 - `VideoCompressor.cs` + `frmCompress.cs` — optional H.265 re-encoding through an external `ffmpeg`, and
   MP4 conversion (stream copy or H.264) of the other containers that are not worth compressing;
   originals are moved to `_originals` (never deleted), file timestamps are kept, and
-  `_compressed-originals.tsv` keeps them visible to the duplicate check.
+  `_compressed-originals.tsv` keeps them visible to the duplicate check. Recording location and camera model
+  are kept, including from `.mov` sources.
 - `FfmpegInstaller.cs` — offers to install `ffmpeg` through winget when it is missing.
 - `frmCompressResult.cs`, `GridFilterRow.cs`, `VideoMenu.cs` — result window with retry, per-column filters and the
   right-click menu of the compression screen.
@@ -51,7 +52,10 @@ There are no other projects, no tests, and no CI configuration.
 ```sh
 dotnet build PictureDirectory.slnx
 dotnet run --project PictureDirectory/PictureDirectory.csproj
+dotnet publish PictureDirectory/PictureDirectory.csproj -c Release   # output: artifacts/release
 ```
+
+Release builds are pinned to `win-x64`, framework-dependent (set in the csproj); `artifacts/` is ignored by git.
 
 Requires the .NET 10 SDK (or later) with Windows Desktop workload, since this is a WinForms
 app and only runs on Windows.
