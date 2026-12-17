@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Coverage is reported for the logic that can run without a desktop or external tools.
+  Left out on purpose: the WinForms windows and the WinRT face/OCR classifier (need Windows
+  recognition engines). VideoCompressor stays counted: its tests use a fake ffmpeg, so only the code that starts the real processes is uncovered.
+-->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat Code Coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <ExcludeByFile>**/frm*.cs,**/*.Designer.cs,**/GridFilterRow.cs,**/VideoMenu.cs,**/ContentClassifier.cs,**/FfmpegInstaller.cs</ExcludeByFile>
+          <Exclude>[PictureDirectory]System.Text.RegularExpressions.Generated.*,[PictureDirectory]*ApplicationConfiguration</Exclude>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

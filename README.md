@@ -117,8 +117,8 @@ Progress (and the final summary) is written to `_picturedirectory-progress.txt` 
 
 ## Notes
 
-- This is a personal utility, kept intentionally small — there's no test suite or CI. `.claude/skills/smoke-test/smoke-test.ps1` runs a quick
-  end-to-end check of the sorting on temporary files.
+- This is a personal utility, kept intentionally small. `dotnet test PictureDirectory.slnx` runs the unit and pipeline tests (also run by CI), and
+  `.claude/skills/smoke-test/smoke-test.ps1` runs a quick end-to-end check of the sorting on temporary files.
 - Files are **moved**, not copied. Consider backing up the folder first if you're trying
   it out on files you can't afford to lose.
 

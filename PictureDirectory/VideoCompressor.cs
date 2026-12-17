@@ -62,6 +62,13 @@ internal static class VideoCompressor
     /// <summary>A video is only worth re-encoding if it is expected to lose at least this share of its size.</summary>
     private const double MinimumSavingShare = 0.25;
 
+    /// <summary>Runs ffprobe and returns its JSON. A seam so tests do not need the real tool.</summary>
+    internal static Func<IReadOnlyList<string>, CancellationToken, Task<string>> ProbeOutput { get; set; } =
+        (arguments, token) => ReadOutputAsync("ffprobe", arguments, token);
+
+    /// <summary>Runs ffmpeg with the given arguments, reporting progress. A seam so tests do not need the real tool.</summary>
+    internal static Func<List<string>, double, IProgress<double>?, CancellationToken, Task> EncoderRun { get; set; } = RunEncoderAsync;
+
     private static readonly string[] Extensions =
         [".mp4", ".mov", ".3gp", ".avi", ".mpg", ".mpeg", ".mkv", ".wmv", ".m4v", ".mts", ".m2ts"];
 
@@ -182,13 +189,20 @@ internal static class VideoCompressor
     public static async Task<VideoInfo> ProbeAsync(string path, double mbps1080, CancellationToken token)
     {
         long size = new FileInfo(path).Length;
-        var unreadable = new VideoInfo(path, size, 0, 0, 0, 0, 0, "", 0, size, VideoState.Unreadable);
 
-        string json = await ReadOutputAsync("ffprobe",
+        string json = await ProbeOutput(
             ["-v", "error", "-show_entries",
              "stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate,color_transfer:format=duration",
              "-of", "json", path],
             token);
+
+        return ParseProbe(json, path, size, mbps1080);
+    }
+
+    /// <summary>Turns the JSON that ffprobe printed into what is known about the video.</summary>
+    internal static VideoInfo ParseProbe(string json, string path, long size, double mbps1080)
+    {
+        var unreadable = new VideoInfo(path, size, 0, 0, 0, 0, 0, "", 0, size, VideoState.Unreadable);
 
         try
         {
@@ -377,6 +391,11 @@ internal static class VideoCompressor
     private static async Task EncodeAsync(
         VideoInfo video, string output, string encoder, bool fast, int kbps, IProgress<double>? progress, CancellationToken token)
     {
+        await EncoderRun(EncodeArguments(video, output, encoder, fast, kbps), video.Seconds, progress, token);
+    }
+
+    internal static List<string> EncodeArguments(VideoInfo video, string output, string encoder, bool fast, int kbps)
+    {
         List<string> arguments =
         [
             "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", video.Path,
@@ -396,15 +415,18 @@ internal static class VideoCompressor
         }
 
         arguments.Add(output);
-        await RunEncoderAsync(arguments, video.Seconds, progress, token);
+        return arguments;
     }
 
     /// <summary>
     /// Writes an MP4 copy of the video. H.264 and H.265 pictures are copied untouched; older codecs are
     /// re-encoded to H.264, which plays everywhere, at a quality that looks like the original.
     /// </summary>
-    private static async Task ConvertAsync(
-        VideoInfo video, string output, bool fast, IProgress<double>? progress, CancellationToken token)
+    private static Task ConvertAsync(
+        VideoInfo video, string output, bool fast, IProgress<double>? progress, CancellationToken token) =>
+        EncoderRun(ConvertArguments(video, output, fast), video.Seconds, progress, token);
+
+    internal static List<string> ConvertArguments(VideoInfo video, string output, bool fast)
     {
         List<string> arguments =
         [
@@ -433,7 +455,7 @@ internal static class VideoCompressor
 
         arguments.AddRange(video.AudioCodec == "ac3" ? ["-c:a", "copy"] : AudioArguments(video));
         arguments.AddRange(["-movflags", MovFlags(video), output]);
-        await RunEncoderAsync(arguments, video.Seconds, progress, token);
+        return arguments;
     }
 
     /// <summary>
