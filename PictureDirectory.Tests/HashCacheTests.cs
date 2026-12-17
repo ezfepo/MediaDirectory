@@ -103,4 +103,27 @@ public class HashCacheTests
 
         Assert.Equal(AbcHash, HashCache.Load(dir.Path).GetHash(file));
     }
+
+    [Fact]
+    public void A_locked_cache_file_only_costs_re_hashing()
+    {
+        using var dir = new TempFolder();
+        string cacheFile = dir.Write(HashCache.FileName, "x\t1\t2\thash");
+        string file = dir.Write("a.bin", "abc");
+
+        using var hold = new FileStream(cacheFile, FileMode.Open, FileAccess.Read, FileShare.None);
+        HashCache cache = HashCache.Load(dir.Path);
+
+        Assert.Equal(AbcHash, cache.GetHash(file));
+    }
+
+    [Fact]
+    public void Malformed_cache_lines_are_ignored()
+    {
+        using var dir = new TempFolder();
+        dir.Write(HashCache.FileName, "only\ttwo\nbad\tx\ty\thash\n");
+        string file = dir.Write("a.bin", "abc");
+
+        Assert.Equal(AbcHash, HashCache.Load(dir.Path).GetHash(file));
+    }
 }

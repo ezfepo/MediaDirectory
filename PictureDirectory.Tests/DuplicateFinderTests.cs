@@ -91,4 +91,17 @@ public class DuplicateFinderTests
 
         Assert.Equal("D:\\old\\clip.mov (compressed)", found);
     }
+
+    [Fact]
+    public void A_candidate_that_cannot_be_read_is_skipped_not_reported_as_a_duplicate()
+    {
+        using var dir = new TempFolder();
+        string locked = dir.Write("lib/locked.jpg", "same bytes");
+        string incoming = dir.Write("lib/new.jpg", "same bytes");
+        DuplicateFinder finder = Create(dir, dir.Combine("lib"), incoming);
+
+        using var hold = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        Assert.Null(finder.FindDuplicate(incoming));
+    }
 }

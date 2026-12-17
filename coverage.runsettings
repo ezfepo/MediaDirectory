@@ -2,7 +2,7 @@
 <!--
   Coverage is reported for the logic that can run without a desktop or external tools.
   Left out on purpose: the WinForms windows and the WinRT face/OCR classifier (need Windows
-  recognition engines). The ffmpeg wrappers in VideoCompressor stay counted (and mostly untested: they need ffmpeg).
+  recognition engines). VideoCompressor stays counted: its tests use a fake ffmpeg, so only the code that starts the real processes is uncovered.
 -->
 <RunSettings>
   <DataCollectionRunSettings>

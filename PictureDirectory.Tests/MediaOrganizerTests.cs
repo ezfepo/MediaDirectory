@@ -78,6 +78,18 @@ public class MediaOrganizerTests
     }
 
     [Fact]
+    public async Task A_file_with_no_valid_date_at_all_is_filed_under_today()
+    {
+        using var dir = new TempFolder();
+        string path = Camera(dir, "p.jpg", "2099:01:01 00:00:00");
+        TempFolder.SetAllTimes(path, new DateTime(1980, 1, 1));
+
+        await Run(Options(dir.Path));
+
+        Assert.True(File.Exists(dir.Combine(DateTime.Today.ToString("yyyy-MM-dd"), "p.jpg")));
+    }
+
+    [Fact]
     public async Task Group_by_month_adds_a_parent_folder()
     {
         using var dir = new TempFolder();
