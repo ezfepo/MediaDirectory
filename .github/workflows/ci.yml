@@ -17,8 +17,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
-      - run: dotnet restore PictureDirectory.slnx
-      - run: dotnet build PictureDirectory.slnx -c Release --no-restore
+      - run: dotnet build PictureDirectory.slnx -c Release
       - name: Test with coverage
         run: >
           dotnet test PictureDirectory.slnx -c Release --no-build
