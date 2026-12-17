@@ -1,3 +1,4 @@
 <Solution>
   <Project Path="PictureDirectory/PictureDirectory.csproj" />
+  <Project Path="PictureDirectory.Tests/PictureDirectory.Tests.csproj" />
 </Solution>

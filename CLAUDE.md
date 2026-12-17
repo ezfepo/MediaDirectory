@@ -39,7 +39,11 @@ earliest). It does not recurse into subdirectories.
 - `PictureDirectory/app.ico` — application icon (also used as the .exe icon via
   `ApplicationIcon` in the csproj).
 
-There are no other projects, no tests, and no CI configuration.
+- `PictureDirectory.Tests/` — xUnit tests (`net10.0-windows10.0.19041.0`) for the pipeline, duplicates, hash cache,
+  suspicion rules, metadata, video helpers and the headless mode. `TestFiles.cs` builds throwaway folders and tiny JPEGs
+  with EXIF. The app project exposes its internals to it (`InternalsVisibleTo`).
+- `coverage.runsettings` — coverage config (windows, WinRT classifier and `GridFilterRow`/`VideoMenu` are left out).
+- `.github/workflows/ci.yml` — builds in Release and runs the tests with coverage on `windows-latest`.
 
 ## Claude Code setup (`.claude/`)
 
@@ -54,6 +58,9 @@ dotnet build PictureDirectory.slnx
 dotnet run --project PictureDirectory/PictureDirectory.csproj
 dotnet publish PictureDirectory/PictureDirectory.csproj -c Release   # output: artifacts/release
 ```
+
+Tests: `dotnet test PictureDirectory.slnx` (add `--settings coverage.runsettings --collect:"XPlat Code Coverage"` for coverage).
+The ffmpeg wrappers, the WinRT classifier and the forms are not covered; the rest of the logic is.
 
 Release builds are pinned to `win-x64`, framework-dependent (set in the csproj); `artifacts/` is ignored by git.
 
@@ -94,5 +101,6 @@ survives).
   hand-edit its layout code beyond what's needed).
 - Long-running work (`btnProcess_Click`) runs off the UI thread via `Task.Run` — preserve
   that pattern for anything that touches the filesystem so the form doesn't freeze.
-- No automated tests exist. If you add non-trivial logic (especially to date resolution),
-  consider whether it's worth extracting into a testable, non-UI class first.
+- Add a test next to any change in the pipeline or date resolution. Pipeline tests run `MediaOrganizer.RunAsync` on
+  temporary folders with `UseClassifier: false`, so they never need WinRT or ffmpeg. Non-trivial logic that is hard to
+  test belongs in a non-UI class.
