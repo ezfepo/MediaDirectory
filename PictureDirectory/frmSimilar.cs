@@ -1,0 +1,147 @@
+namespace PictureDirectory;
+
+/// <summary>Finds lesser copies of pictures (resizes, WhatsApp versions, turned or mirrored) and sets them aside.</summary>
+internal sealed class frmSimilar : Form
+{
+    private readonly TextBox _txtFolder = new() { Dock = DockStyle.Fill };
+    private readonly Button _btnBrowse = new() { Text = "Browse...", AutoSize = true };
+    private readonly NumericUpDown _numDistance = new() { Minimum = 0, Maximum = 20, Value = SimilarityRules.DefaultMaxDistance, Width = 60 };
+    private readonly NumericUpDown _numDifference = new() { Minimum = 5, Maximum = 90, Value = (decimal)(SimilarityRules.DefaultMinDifference * 100), Width = 60 };
+    private readonly CheckBox _chkMove = new() { Text = $"Move the lesser copies to {SimilarFinder.SimilarFolder} (otherwise only write a report)", AutoSize = true };
+    private readonly Button _btnRun = new() { Text = "Find similar", AutoSize = true };
+    private readonly Button _btnCancel = new() { Text = "Cancel", AutoSize = true, Enabled = false };
+    private readonly Label _lblStatus = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
+    private readonly FolderBrowserDialog _folderDialog = new();
+    private CancellationTokenSource? _cancellation;
+
+    public frmSimilar(string folder)
+    {
+        Text = "Find similar pictures";
+        ClientSize = new Size(760, 220);
+        StartPosition = FormStartPosition.CenterParent;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+
+        _txtFolder.Text = folder;
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 6, Padding = new Padding(10) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.Controls.Add(_txtFolder, 0, 0);
+        layout.Controls.Add(_btnBrowse, 1, 0);
+
+        var info = new Label
+        {
+            AutoSize = true,
+            Text = "Finds pictures that look like another one but differ by at least the given amount in size or dimensions " +
+                   "(for example the WhatsApp version of a camera photo, even turned or mirrored). " +
+                   "Shots of one burst (same dimensions, consecutive numbers) are not copies.",
+            MaximumSize = new Size(730, 0),
+        };
+        layout.Controls.Add(info, 0, 1);
+        layout.SetColumnSpan(info, 2);
+
+        var options = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
+        options.Controls.Add(new Label { Text = "Max. hash distance (0-64):", AutoSize = true, Margin = new Padding(0, 6, 3, 0) });
+        options.Controls.Add(_numDistance);
+        options.Controls.Add(new Label { Text = "Min. difference (%):", AutoSize = true, Margin = new Padding(12, 6, 3, 0) });
+        options.Controls.Add(_numDifference);
+        layout.Controls.Add(options, 0, 2);
+        layout.SetColumnSpan(options, 2);
+
+        layout.Controls.Add(_chkMove, 0, 3);
+        layout.SetColumnSpan(_chkMove, 2);
+
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
+        buttons.Controls.Add(_btnRun);
+        buttons.Controls.Add(_btnCancel);
+        layout.Controls.Add(buttons, 0, 4);
+        layout.SetColumnSpan(buttons, 2);
+
+        layout.Controls.Add(_lblStatus, 0, 5);
+        layout.SetColumnSpan(_lblStatus, 2);
+        Controls.Add(layout);
+
+        _btnBrowse.Click += (_, _) =>
+        {
+            if (_folderDialog.ShowDialog(this) == DialogResult.OK)
+            {
+                _txtFolder.Text = _folderDialog.SelectedPath;
+            }
+        };
+        _btnCancel.Click += (_, _) => _cancellation?.Cancel();
+        _btnRun.Click += async (_, _) => await RunAsync();
+        FormClosing += (_, e) =>
+        {
+            if (_cancellation is not null)
+            {
+                e.Cancel = true; // still running: cancel first
+            }
+        };
+    }
+
+    private async Task RunAsync()
+    {
+        string folder = _txtFolder.Text.Trim();
+        if (!Directory.Exists(folder))
+        {
+            MessageBox.Show(this, "Please select a valid folder first.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var options = new SimilarOptions(folder, _chkMove.Checked, (int)_numDistance.Value, (double)_numDifference.Value / 100);
+        var progress = new Progress<string>(message => _lblStatus.Text = message);
+        using var cancellation = new CancellationTokenSource();
+        _cancellation = cancellation;
+        SetBusy(true);
+
+        try
+        {
+            SimilarSummary summary = await Task.Run(() => SimilarFinder.Run(options, progress, cancellation.Token));
+            string text = $"Pictures read: {summary.ImagesScanned}. Lesser copies found: {summary.Matches.Count}.";
+            if (options.MoveCopies)
+            {
+                text += $" Moved to {SimilarFinder.SimilarFolder}: {summary.Moved}. Details in {SimilarFinder.LogFileName}.";
+                if (summary.Failed > 0)
+                {
+                    text += $" Errors: {summary.Failed}.";
+                }
+            }
+            else if (summary.Matches.Count > 0)
+            {
+                string report = SimilarFinder.WriteReport(folder, summary.Matches);
+                text += $" Report: {Path.GetFileName(report)}. Tick the box above to move them.";
+            }
+
+            if (summary.Unreadable > 0)
+            {
+                text += $" Unreadable: {summary.Unreadable}.";
+            }
+
+            _lblStatus.Text = text;
+        }
+        catch (OperationCanceledException)
+        {
+            _lblStatus.Text = "Cancelled.";
+        }
+        catch (Exception ex)
+        {
+            _lblStatus.Text = "Error.";
+            MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _cancellation = null;
+            SetBusy(false);
+        }
+    }
+
+    private void SetBusy(bool busy)
+    {
+        Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
+        _btnRun.Enabled = _btnBrowse.Enabled = _txtFolder.Enabled = _chkMove.Enabled = !busy;
+        _numDistance.Enabled = _numDifference.Enabled = !busy;
+        _btnCancel.Enabled = busy;
+    }
+}

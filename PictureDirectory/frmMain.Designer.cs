@@ -40,6 +40,7 @@
             this.chkGroupByMonth = new System.Windows.Forms.CheckBox();
             this.lblStatus = new System.Windows.Forms.Label();
             this.btnCompress = new System.Windows.Forms.Button();
+            this.btnSimilar = new System.Windows.Forms.Button();
             this.SuspendLayout();
             // 
             // btnProcess
@@ -51,6 +52,16 @@
             this.btnProcess.Text = "Process";
             this.btnProcess.UseVisualStyleBackColor = true;
             this.btnProcess.Click += new System.EventHandler(this.btnProcess_Click);
+            // 
+            // btnSimilar
+            // 
+            this.btnSimilar.Location = new System.Drawing.Point(249, 12);
+            this.btnSimilar.Name = "btnSimilar";
+            this.btnSimilar.Size = new System.Drawing.Size(150, 31);
+            this.btnSimilar.TabIndex = 3;
+            this.btnSimilar.Text = "Find similar...";
+            this.btnSimilar.UseVisualStyleBackColor = true;
+            this.btnSimilar.Click += new System.EventHandler(this.btnSimilar_Click);
             // 
             // btnCompress
             // 
@@ -164,6 +175,7 @@
             this.ClientSize = new System.Drawing.Size(847, 264);
             this.Controls.Add(this.lblStatus);
             this.Controls.Add(this.btnCompress);
+            this.Controls.Add(this.btnSimilar);
             this.Controls.Add(this.chkGroupByMonth);
             this.Controls.Add(this.chkClassifier);
             this.Controls.Add(this.chkReview);
@@ -196,6 +208,7 @@
         private System.Windows.Forms.CheckBox chkGroupByMonth;
         private System.Windows.Forms.Label lblStatus;
         private System.Windows.Forms.Button btnCompress;
+        private System.Windows.Forms.Button btnSimilar;
     }
 }
 

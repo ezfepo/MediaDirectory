@@ -35,6 +35,11 @@ earliest). It does not recurse into subdirectories.
 - `FfmpegInstaller.cs` — offers to install `ffmpeg` through winget when it is missing.
 - `frmCompressResult.cs`, `GridFilterRow.cs`, `VideoMenu.cs` — result window with retry, per-column filters and the
   right-click menu of the compression screen.
+- `SimilarFinder.cs` + `SimilarityRules.cs` + `ImageHash.cs` + `frmSimilar.cs` — "Find similar..." window and headless `--similar [--move-similar]`.
+  64-bit dHash per image (stored for the 8 rotations/mirrors, so turned WhatsApp copies match) cached in `_similarity-cache.tsv`.
+  A lesser copy needs a hash distance <= 6 AND dimensions or file size >= 20% smaller than its keeper; bursts (same dimensions, file numbers
+  1-3 apart) never count. Copies go to `_similar` (never deleted) with `_similar-log.csv`; without the move option only `_similar-report.csv` is written.
+  Folders starting with `_` are skipped.
 - `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.
 - `PictureDirectory/app.ico` — application icon (also used as the .exe icon via
   `ApplicationIcon` in the csproj).
