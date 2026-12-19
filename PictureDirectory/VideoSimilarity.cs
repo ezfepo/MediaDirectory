@@ -60,6 +60,12 @@ internal static class VideoSimilarity
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            if (SimilarityRules.IsInReviewedFolder(video.Path))
+            {
+                keepers.Add(video);
+                continue;
+            }
+
             VideoMatch? best = null;
             foreach (VideoEntry keeper in keepers)
             {
@@ -122,25 +128,9 @@ internal static class VideoSimilarity
         progress?.Report("Comparing videos...");
         List<VideoMatch> matches = FindCopies(entries, options.MaxDistance, options.MinDifference, token);
 
-        int moved = 0;
-        int failed = 0;
-        if (options.MoveCopies)
-        {
-            foreach (VideoMatch match in matches)
-            {
-                token.ThrowIfCancellationRequested();
-                try
-                {
-                    string destination = SimilarFinder.MoveToSimilarFolder(match.Copy.Path, System.IO.Path.Combine(root, SimilarFinder.SimilarFolder));
-                    SimilarFinder.AppendLogRow(root, Row(match, destination));
-                    moved++;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    failed++;
-                }
-            }
-        }
+        (int moved, int failed) = options.MoveCopies
+            ? SimilarFinder.MoveCopies(root, matches.Select(SimilarCandidate.From), progress, token)
+            : (0, 0);
 
         return new VideoSimilarSummary(entries.Count, unreadable, matches, moved, failed);
     }
@@ -159,9 +149,7 @@ internal static class VideoSimilarity
         return path;
     }
 
-    private static string Row(VideoMatch m, string? destination) =>
-        SimilarFinder.Row(m.Keeper.Path, m.Copy.Path, m.Distance, m.Keeper.Size, m.Copy.Size,
-            m.Keeper.Width, m.Keeper.Height, m.Copy.Width, m.Copy.Height, destination);
+    private static string Row(VideoMatch m, string? destination) => SimilarFinder.Row(SimilarCandidate.From(m), destination);
 
     private static async Task<CachedVideo?> ReadAsync(FileInfo file, CancellationToken token)
     {

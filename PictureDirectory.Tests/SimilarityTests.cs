@@ -294,3 +294,48 @@ public class VideoSimilarityTests
         }
     }
 }
+
+public class ReviewedFolderTests
+{
+    [Theory]
+    [InlineData(@"2023\2023-01\2023-01-15 Birthday\IMG_1.jpg", true)]
+    [InlineData(@"2023\2023-01\2023-01-15 - Beach\IMG_1.jpg", true)]
+    [InlineData(@"2023\2023-01\2023-01-15\IMG_1.jpg", false)]
+    [InlineData(@"2023\2023-01\2023-01-15 \IMG_1.jpg", false)]
+    [InlineData(@"2023\Holidays\IMG_1.jpg", false)]
+    public void Only_day_folders_with_a_description_are_reviewed(string relative, bool expected)
+    {
+        string path = Path.Combine(Path.GetTempPath(), relative.Replace('\\', Path.DirectorySeparatorChar));
+        Assert.Equal(expected, SimilarityRules.IsInReviewedFolder(path));
+    }
+
+    [Fact]
+    public void A_copy_in_a_reviewed_folder_is_always_kept()
+    {
+        ulong[] hashes = [.. Enumerable.Repeat(0xF0F0F0F0F0F0F0F0UL, 8)];
+        var big = new ImageEntry(Path.Combine("2023-01-15", "IMG_1.jpg"), 4_000_000, 4000, 3000, hashes);
+        var small = new ImageEntry(Path.Combine("2023-01-15 Birthday", "IMG-20230115-WA0001.jpg"), 200_000, 1600, 1200, hashes);
+
+        Assert.Empty(SimilarityRules.FindCopies([big, small]));
+    }
+
+    [Fact]
+    public void MoveCopies_skips_files_in_reviewed_folders_and_moves_the_rest()
+    {
+        using var dir = new TempFolder();
+        string keeper = dir.Write("2023-01-15/IMG_1.jpg", "big");
+        string loose = dir.Write("2023-01-15/IMG-20230115-WA0001.jpg", "small");
+        string reviewed = dir.Write("2023-01-16 Beach/IMG-20230116-WA0001.jpg", "small");
+
+        (int moved, int failed) = SimilarFinder.MoveCopies(dir.Path,
+        [
+            new SimilarCandidate(keeper, loose, 2, 3, 5, 4000, 3000, 1600, 1200, IsVideo: false),
+            new SimilarCandidate(keeper, reviewed, 2, 3, 5, 4000, 3000, 1600, 1200, IsVideo: false),
+        ], null);
+
+        Assert.Equal((1, 1), (moved, failed));
+        Assert.False(File.Exists(loose));
+        Assert.True(File.Exists(reviewed));
+        Assert.True(File.Exists(dir.Combine(SimilarFinder.SimilarFolder, "IMG-20230115-WA0001.jpg")));
+    }
+}

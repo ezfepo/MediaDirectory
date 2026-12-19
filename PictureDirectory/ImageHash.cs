@@ -88,7 +88,7 @@ internal static class ImageHash
 
     private static double Luminance(Color c) => 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
 
-    private static RotateFlipType ReadRotation(Image image)
+    internal static RotateFlipType ReadRotation(Image image)
     {
         if (!image.PropertyIdList.Contains(OrientationTag))
         {

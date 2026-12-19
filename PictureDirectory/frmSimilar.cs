@@ -7,7 +7,6 @@ internal sealed class frmSimilar : Form
     private readonly Button _btnBrowse = new() { Text = "Browse...", AutoSize = true };
     private readonly NumericUpDown _numDistance = new() { Minimum = 0, Maximum = 20, Value = SimilarityRules.DefaultMaxDistance, Width = 60 };
     private readonly NumericUpDown _numDifference = new() { Minimum = 5, Maximum = 90, Value = (decimal)(SimilarityRules.DefaultMinDifference * 100), Width = 60 };
-    private readonly CheckBox _chkMove = new() { Text = $"Move the lesser copies to {SimilarFinder.SimilarFolder} (otherwise only write a report)", AutoSize = true };
     private readonly CheckBox _chkVideos = new() { Text = "Also look for similar videos (needs ffmpeg; slower)", AutoSize = true };
     private readonly Button _btnRun = new() { Text = "Find similar", AutoSize = true };
     private readonly Button _btnCancel = new() { Text = "Cancel", AutoSize = true, Enabled = false };
@@ -51,8 +50,14 @@ internal sealed class frmSimilar : Form
         layout.Controls.Add(options, 0, 2);
         layout.SetColumnSpan(options, 2);
 
-        layout.Controls.Add(_chkMove, 0, 3);
-        layout.SetColumnSpan(_chkMove, 2);
+        var note = new Label
+        {
+            AutoSize = true,
+            Text = "Nothing is moved until you review the matches. Files in reviewed day folders (a description after the date) are always kept.",
+            MaximumSize = new Size(730, 0),
+        };
+        layout.Controls.Add(note, 0, 3);
+        layout.SetColumnSpan(note, 2);
 
         layout.Controls.Add(_chkVideos, 0, 4);
         layout.SetColumnSpan(_chkVideos, 2);
@@ -94,7 +99,7 @@ internal sealed class frmSimilar : Form
             return;
         }
 
-        var options = new SimilarOptions(folder, _chkMove.Checked, (int)_numDistance.Value, (double)_numDifference.Value / 100);
+        var options = new SimilarOptions(folder, MoveCopies: false, (int)_numDistance.Value, (double)_numDifference.Value / 100);
         var progress = new Progress<string>(message => _lblStatus.Text = message);
         using var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;
@@ -103,43 +108,30 @@ internal sealed class frmSimilar : Form
         try
         {
             SimilarSummary summary = await Task.Run(() => SimilarFinder.Run(options, progress, cancellation.Token));
-            string text = $"Pictures read: {summary.ImagesScanned}. Lesser copies found: {summary.Matches.Count}.";
-            VideoSimilarSummary? videos = null;
+            List<SimilarCandidate> candidates = [.. summary.Matches.Select(SimilarCandidate.From)];
+            string text = $"Pictures read: {summary.ImagesScanned}, lesser copies: {summary.Matches.Count}.";
+            if (summary.Matches.Count > 0)
+            {
+                SimilarFinder.WriteReport(folder, summary.Matches);
+            }
+
             if (_chkVideos.Checked)
             {
                 if (VideoCompressor.IsToolAvailable())
                 {
-                    videos = await VideoSimilarity.RunAsync(new VideoSimilarOptions(folder, _chkMove.Checked, MinDifference: options.MinDifference), progress, cancellation.Token);
-                    text += $" Videos read: {videos.VideosScanned}. Lesser copies found: {videos.Matches.Count}.";
+                    VideoSimilarSummary videos = await VideoSimilarity.RunAsync(
+                        new VideoSimilarOptions(folder, MoveCopies: false, MinDifference: options.MinDifference), progress, cancellation.Token);
+                    candidates.AddRange(videos.Matches.Select(SimilarCandidate.From));
+                    text += $" Videos read: {videos.VideosScanned}, lesser copies: {videos.Matches.Count}.";
+                    if (videos.Matches.Count > 0)
+                    {
+                        VideoSimilarity.WriteReport(folder, videos.Matches);
+                    }
                 }
                 else
                 {
                     text += " Videos skipped: ffmpeg was not found.";
                 }
-            }
-
-            if (options.MoveCopies)
-            {
-                text += $" Moved to {SimilarFinder.SimilarFolder}: {summary.Moved}. Details in {SimilarFinder.LogFileName}.";
-                if (summary.Failed > 0)
-                {
-                    text += $" Errors: {summary.Failed}.";
-                }
-
-                if (videos is not null)
-                {
-                    text += $" Videos moved: {videos.Moved}.";
-                }
-            }
-            else if (summary.Matches.Count > 0)
-            {
-                string report = SimilarFinder.WriteReport(folder, summary.Matches);
-                text += $" Report: {Path.GetFileName(report)}. Tick the box above to move them.";
-            }
-
-            if (!options.MoveCopies && videos is { Matches.Count: > 0 })
-            {
-                text += $" Video report: {Path.GetFileName(VideoSimilarity.WriteReport(folder, videos.Matches))}.";
             }
 
             if (summary.Unreadable > 0)
@@ -148,6 +140,11 @@ internal sealed class frmSimilar : Form
             }
 
             _lblStatus.Text = text;
+            if (candidates.Count > 0)
+            {
+                using var review = new frmSimilarReview(folder, candidates) { Icon = Icon };
+                review.ShowDialog(this);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -168,7 +165,7 @@ internal sealed class frmSimilar : Form
     private void SetBusy(bool busy)
     {
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
-        _btnRun.Enabled = _btnBrowse.Enabled = _txtFolder.Enabled = _chkMove.Enabled = !busy;
+        _btnRun.Enabled = _btnBrowse.Enabled = _txtFolder.Enabled = !busy;
         _numDistance.Enabled = _numDifference.Enabled = _chkVideos.Enabled = !busy;
         _btnCancel.Enabled = busy;
     }

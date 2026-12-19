@@ -82,7 +82,8 @@ internal static partial class SimilarityRules
         (DiffersBy(a.LongestSide, b.LongestSide, minDifference) || DiffersBy(a.Size, b.Size, minDifference));
 
     /// <summary>
-    /// Walks the images from the best one (most pixels, then biggest file) down. An image that is a copy of
+    /// Walks the images from the best one (most pixels, then biggest file) down. Images in a reviewed folder
+    /// (<see cref="IsInReviewedFolder"/>) are always kept. An image that is a copy of
     /// an already kept one becomes its lesser copy; any other image is kept. Every copy is compared directly
     /// with its keeper, so chains of "A looks like B, B looks like C" never pull in unrelated files.
     /// </summary>
@@ -100,6 +101,12 @@ internal static partial class SimilarityRules
         foreach (ImageEntry image in ordered)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            if (IsInReviewedFolder(image.Path))
+            {
+                keepers.Add(image);
+                continue;
+            }
 
             SimilarMatch? best = null;
             foreach (ImageEntry keeper in keepers)
@@ -123,6 +130,19 @@ internal static partial class SimilarityRules
         }
 
         return matches;
+    }
+
+    /// <summary>
+    /// True for a file directly inside a day folder that has a description after its date
+    /// (e.g. "2023-01-15 Birthday"): those were already reviewed, so nothing in them is ever set aside.
+    /// </summary>
+    public static bool IsInReviewedFolder(string path)
+    {
+        string folder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(path) ?? "");
+        return folder.Length > 10 &&
+            DateTime.TryParseExact(folder[..10], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out _) &&
+            folder[10..].Trim(' ', '-', '_', '.').Length > 0;
     }
 
     [GeneratedRegex(@"^(.*?)(\d+)$", RegexOptions.CultureInvariant)]

@@ -9,6 +9,18 @@ internal sealed record SimilarOptions(
     int MaxDistance = SimilarityRules.DefaultMaxDistance,
     double MinDifference = SimilarityRules.DefaultMinDifference);
 
+/// <summary>A lesser copy (photo or video) and the file it is a copy of, as shown for review and written to the log.</summary>
+internal sealed record SimilarCandidate(
+    string KeeperPath, string CopyPath, int Distance, long KeeperSize, long CopySize,
+    int KeeperWidth, int KeeperHeight, int CopyWidth, int CopyHeight, bool IsVideo)
+{
+    public static SimilarCandidate From(SimilarMatch m) => new(m.Keeper.Path, m.Copy.Path, m.Distance, m.Keeper.Size, m.Copy.Size,
+        m.Keeper.Width, m.Keeper.Height, m.Copy.Width, m.Copy.Height, IsVideo: false);
+
+    public static SimilarCandidate From(VideoMatch m) => new(m.Keeper.Path, m.Copy.Path, m.Distance, m.Keeper.Size, m.Copy.Size,
+        m.Keeper.Width, m.Keeper.Height, m.Copy.Width, m.Copy.Height, IsVideo: true);
+}
+
 internal sealed record SimilarSummary(int ImagesScanned, int Unreadable, IReadOnlyList<SimilarMatch> Matches, int Moved, int Failed);
 
 /// <summary>
@@ -68,28 +80,45 @@ internal static class SimilarFinder
         progress?.Report("Comparing images...");
         List<SimilarMatch> matches = SimilarityRules.FindCopies(entries, options.MaxDistance, options.MinDifference, cancellationToken);
 
+        (int moved, int failed) = options.MoveCopies
+            ? MoveCopies(root, matches.Select(SimilarCandidate.From), progress, cancellationToken)
+            : (0, 0);
+
+        return new SimilarSummary(entries.Count, unreadable, matches, moved, failed);
+    }
+
+    /// <summary>
+    /// Moves each copy to <see cref="SimilarFolder"/> under <paramref name="root"/> and logs it. A copy that
+    /// is gone or sits in a reviewed folder is left alone. Returns how many were moved and how many failed.
+    /// </summary>
+    public static (int Moved, int Failed) MoveCopies(string root, IEnumerable<SimilarCandidate> candidates,
+        IProgress<string>? progress, CancellationToken cancellationToken = default)
+    {
         int moved = 0;
         int failed = 0;
-        if (options.MoveCopies)
+        foreach (SimilarCandidate c in candidates)
         {
-            foreach (SimilarMatch match in matches)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!File.Exists(c.CopyPath) || SimilarityRules.IsInReviewedFolder(c.CopyPath))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                try
-                {
-                    string destination = MoveToSimilarFolder(match.Copy.Path, Path.Combine(root, SimilarFolder));
-                    AppendLog(root, match, destination);
-                    moved++;
-                    progress?.Report($"Moved {moved} of {matches.Count}");
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    failed++;
-                }
+                failed++;
+                continue;
+            }
+
+            try
+            {
+                string destination = MoveToSimilarFolder(c.CopyPath, Path.Combine(root, SimilarFolder));
+                AppendLogRow(root, Row(c, destination));
+                moved++;
+                progress?.Report($"Moved {moved}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed++;
             }
         }
 
-        return new SimilarSummary(entries.Count, unreadable, matches, moved, failed);
+        return (moved, failed);
     }
 
     /// <summary>Report of the matches that were found, for the dry run (nothing is moved).</summary>
@@ -140,9 +169,6 @@ internal static class SimilarFinder
         return destination;
     }
 
-    private static void AppendLog(string root, SimilarMatch match, string destination) =>
-        AppendLogRow(root, Row(match, destination));
-
     internal static void AppendLogRow(string root, string row)
     {
         string log = Path.Combine(root, LogFileName);
@@ -160,9 +186,11 @@ internal static class SimilarFinder
     internal static bool IsInSideFolder(string root, string filePath) =>
         Path.GetRelativePath(root, filePath).Split(Path.DirectorySeparatorChar).SkipLast(1).Any(part => part.StartsWith('_'));
 
-    private static string Row(SimilarMatch m, string? destination) =>
-        Row(m.Keeper.Path, m.Copy.Path, m.Distance, m.Keeper.Size, m.Copy.Size,
-            m.Keeper.Width, m.Keeper.Height, m.Copy.Width, m.Copy.Height, destination);
+    private static string Row(SimilarMatch m, string? destination) => Row(SimilarCandidate.From(m), destination);
+
+    internal static string Row(SimilarCandidate c, string? destination) =>
+        Row(c.KeeperPath, c.CopyPath, c.Distance, c.KeeperSize, c.CopySize,
+            c.KeeperWidth, c.KeeperHeight, c.CopyWidth, c.CopyHeight, destination);
 
     internal static string Row(string keeper, string copy, int distance, long keeperSize, long copySize,
         int keeperWidth, int keeperHeight, int copyWidth, int copyHeight, string? destination)
