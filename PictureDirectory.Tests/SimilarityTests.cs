@@ -198,3 +198,99 @@ public class SimilarFinderTests
         Assert.Empty(summary.Matches);
     }
 }
+
+[Collection(FfmpegSeamCollection.Name)]
+public class VideoSimilarityTests
+{
+    // A 72x72 gray frame with a bright upper-left block, a grey middle band and a dark rest.
+    private static byte[] Frame(Func<int, int, byte> pixel)
+    {
+        var frame = new byte[VideoFingerprint.FrameSide * VideoFingerprint.FrameSide];
+        for (int y = 0; y < VideoFingerprint.FrameSide; y++)
+        {
+            for (int x = 0; x < VideoFingerprint.FrameSide; x++)
+            {
+                frame[y * VideoFingerprint.FrameSide + x] = pixel(x, y);
+            }
+        }
+
+        return frame;
+    }
+
+    private static byte Scene(int x, int y) => x < 36 && y < 24 ? (byte)230 : x >= 36 && y is >= 24 and < 48 ? (byte)120 : (byte)10;
+
+    private static VideoEntry Entry(string name, long size, int w, int h, double seconds, Func<int, int, byte> pixel)
+    {
+        ulong[] hashes = VideoFingerprint.Hashes(Frame(pixel));
+        return new VideoEntry(name, size, w, h, seconds, [hashes, hashes, hashes]);
+    }
+
+    [Fact]
+    public void A_smaller_shorter_by_a_hair_version_is_a_copy()
+    {
+        VideoEntry camera = Entry("VID_0001.mp4", 80_000_000, 1920, 1080, 30.0, Scene);
+        VideoEntry whatsapp = Entry("VID-20230101-WA0001.mp4", 8_000_000, 848, 480, 29.6, Scene);
+
+        Assert.True(VideoSimilarity.IsCopy(camera, whatsapp));
+        VideoMatch match = Assert.Single(VideoSimilarity.FindCopies([whatsapp, camera]));
+        Assert.Equal(whatsapp.Path, match.Copy.Path);
+    }
+
+    [Fact]
+    public void A_rotated_copy_is_matched()
+    {
+        VideoEntry camera = Entry("a.mp4", 80_000_000, 1920, 1080, 30, Scene);
+        VideoEntry turned = Entry("b.mp4", 8_000_000, 480, 848, 30, (x, y) => Scene(y, 71 - x)); // quarter turn of the same picture
+
+        Assert.True(VideoFingerprint.Distance(camera.FrameHashes, turned.FrameHashes) <= VideoSimilarity.DefaultMaxDistance);
+        Assert.True(VideoSimilarity.IsCopy(camera, turned));
+    }
+
+    [Fact]
+    public void Different_length_or_different_picture_is_not_a_copy()
+    {
+        VideoEntry camera = Entry("a.mp4", 80_000_000, 1920, 1080, 30, Scene);
+        VideoEntry longer = Entry("b.mp4", 8_000_000, 848, 480, 45, Scene);
+        VideoEntry other = Entry("c.mp4", 8_000_000, 848, 480, 30, (x, y) => (byte)((x * 3 + y * 5) % 256));
+
+        Assert.False(VideoSimilarity.IsCopy(camera, longer));
+        Assert.False(VideoSimilarity.IsCopy(camera, other));
+    }
+
+    [Fact]
+    public void Same_dimensions_and_size_are_not_copies()
+    {
+        Assert.False(VideoSimilarity.IsCopy(
+            Entry("a.mp4", 80_000_000, 1920, 1080, 30, Scene), Entry("b.mp4", 78_000_000, 1920, 1080, 30, Scene)));
+    }
+
+    [Fact]
+    public async Task Run_moves_the_lesser_video_using_the_frame_grabber()
+    {
+        using var dir = new TempFolder();
+        string big = dir.Write("2020/VID_0001.mp4", new byte[4000]);
+        string small = dir.Write("2020/VID-20200101-WA0001.mp4", new byte[500]);
+        using var fake = new FakeFfmpeg();
+        fake.Probes[big] = FakeFfmpeg.ProbeJson(30, width: 1920, height: 1080);
+        fake.Probes[small] = FakeFfmpeg.ProbeJson(30, width: 848, height: 480);
+
+        Func<string, double, CancellationToken, Task<byte[]?>> original = VideoSimilarity.FrameGrabber;
+        VideoSimilarity.FrameGrabber = (_, _, _) => Task.FromResult<byte[]?>(Frame(Scene));
+        try
+        {
+            VideoSimilarSummary dry = await VideoSimilarity.RunAsync(new VideoSimilarOptions(dir.Path, MoveCopies: false), null);
+            Assert.Single(dry.Matches);
+            Assert.True(File.Exists(small));
+
+            VideoSimilarSummary real = await VideoSimilarity.RunAsync(new VideoSimilarOptions(dir.Path, MoveCopies: true), null);
+            Assert.Equal(1, real.Moved);
+            Assert.False(File.Exists(small));
+            Assert.True(File.Exists(big));
+            Assert.True(File.Exists(dir.Combine(SimilarFinder.SimilarFolder, "VID-20200101-WA0001.mp4")));
+        }
+        finally
+        {
+            VideoSimilarity.FrameGrabber = original;
+        }
+    }
+}

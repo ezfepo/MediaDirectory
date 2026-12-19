@@ -34,7 +34,7 @@ internal static class Program
 
         if (args.Contains("--similar"))
         {
-            return RunSimilar(directory, args.Contains("--move-similar"));
+            return RunSimilar(directory, args.Contains("--move-similar"), args.Contains("--similar-videos"));
         }
 
         var options = new OrganizeOptions(
@@ -70,10 +70,10 @@ internal static class Program
     }
 
     /// <summary>
-    /// <c>PictureDirectory.exe --dir &lt;folder&gt; --similar [--move-similar]</c>: looks for lesser copies of the
+    /// <c>PictureDirectory.exe --dir &lt;folder&gt; --similar [--move-similar] [--similar-videos]</c>: looks for lesser copies of the
     /// pictures under the folder; only moves them to <c>_similar</c> with <c>--move-similar</c> (otherwise a report is written).
     /// </summary>
-    private static int RunSimilar(string directory, bool move)
+    private static int RunSimilar(string directory, bool move, bool videos)
     {
         string progressPath = Path.Combine(directory, "_picturedirectory-progress.txt");
         try
@@ -84,8 +84,19 @@ internal static class Program
                 SimilarFinder.WriteReport(directory, s.Matches);
             }
 
+            VideoSimilarSummary? v = null;
+            if (videos && VideoCompressor.IsToolAvailable())
+            {
+                v = VideoSimilarity.RunAsync(new VideoSimilarOptions(directory, move), new FileProgress(progressPath)).GetAwaiter().GetResult();
+                if (!move && v.Matches.Count > 0)
+                {
+                    VideoSimilarity.WriteReport(directory, v.Matches);
+                }
+            }
+
             File.WriteAllText(progressPath, string.Join(Environment.NewLine,
                 $"Finished {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
+                v is null ? "" : $"Videos read: {v.VideosScanned}; lesser copies: {v.Matches.Count}; moved: {v.Moved}; errors: {v.Failed}",
                 $"Pictures read: {s.ImagesScanned}",
                 $"Unreadable: {s.Unreadable}",
                 $"Lesser copies found: {s.Matches.Count}",

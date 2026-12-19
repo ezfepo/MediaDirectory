@@ -8,6 +8,7 @@ internal sealed class frmSimilar : Form
     private readonly NumericUpDown _numDistance = new() { Minimum = 0, Maximum = 20, Value = SimilarityRules.DefaultMaxDistance, Width = 60 };
     private readonly NumericUpDown _numDifference = new() { Minimum = 5, Maximum = 90, Value = (decimal)(SimilarityRules.DefaultMinDifference * 100), Width = 60 };
     private readonly CheckBox _chkMove = new() { Text = $"Move the lesser copies to {SimilarFinder.SimilarFolder} (otherwise only write a report)", AutoSize = true };
+    private readonly CheckBox _chkVideos = new() { Text = "Also look for similar videos (needs ffmpeg; slower)", AutoSize = true };
     private readonly Button _btnRun = new() { Text = "Find similar", AutoSize = true };
     private readonly Button _btnCancel = new() { Text = "Cancel", AutoSize = true, Enabled = false };
     private readonly Label _lblStatus = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
@@ -17,7 +18,7 @@ internal sealed class frmSimilar : Form
     public frmSimilar(string folder)
     {
         Text = "Find similar pictures";
-        ClientSize = new Size(760, 220);
+        ClientSize = new Size(760, 250);
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -25,7 +26,7 @@ internal sealed class frmSimilar : Form
 
         _txtFolder.Text = folder;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 6, Padding = new Padding(10) };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, Padding = new Padding(10) };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.Controls.Add(_txtFolder, 0, 0);
@@ -53,13 +54,16 @@ internal sealed class frmSimilar : Form
         layout.Controls.Add(_chkMove, 0, 3);
         layout.SetColumnSpan(_chkMove, 2);
 
+        layout.Controls.Add(_chkVideos, 0, 4);
+        layout.SetColumnSpan(_chkVideos, 2);
+
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
         buttons.Controls.Add(_btnRun);
         buttons.Controls.Add(_btnCancel);
-        layout.Controls.Add(buttons, 0, 4);
+        layout.Controls.Add(buttons, 0, 5);
         layout.SetColumnSpan(buttons, 2);
 
-        layout.Controls.Add(_lblStatus, 0, 5);
+        layout.Controls.Add(_lblStatus, 0, 6);
         layout.SetColumnSpan(_lblStatus, 2);
         Controls.Add(layout);
 
@@ -100,6 +104,20 @@ internal sealed class frmSimilar : Form
         {
             SimilarSummary summary = await Task.Run(() => SimilarFinder.Run(options, progress, cancellation.Token));
             string text = $"Pictures read: {summary.ImagesScanned}. Lesser copies found: {summary.Matches.Count}.";
+            VideoSimilarSummary? videos = null;
+            if (_chkVideos.Checked)
+            {
+                if (VideoCompressor.IsToolAvailable())
+                {
+                    videos = await VideoSimilarity.RunAsync(new VideoSimilarOptions(folder, _chkMove.Checked, MinDifference: options.MinDifference), progress, cancellation.Token);
+                    text += $" Videos read: {videos.VideosScanned}. Lesser copies found: {videos.Matches.Count}.";
+                }
+                else
+                {
+                    text += " Videos skipped: ffmpeg was not found.";
+                }
+            }
+
             if (options.MoveCopies)
             {
                 text += $" Moved to {SimilarFinder.SimilarFolder}: {summary.Moved}. Details in {SimilarFinder.LogFileName}.";
@@ -107,11 +125,21 @@ internal sealed class frmSimilar : Form
                 {
                     text += $" Errors: {summary.Failed}.";
                 }
+
+                if (videos is not null)
+                {
+                    text += $" Videos moved: {videos.Moved}.";
+                }
             }
             else if (summary.Matches.Count > 0)
             {
                 string report = SimilarFinder.WriteReport(folder, summary.Matches);
                 text += $" Report: {Path.GetFileName(report)}. Tick the box above to move them.";
+            }
+
+            if (!options.MoveCopies && videos is { Matches.Count: > 0 })
+            {
+                text += $" Video report: {Path.GetFileName(VideoSimilarity.WriteReport(folder, videos.Matches))}.";
             }
 
             if (summary.Unreadable > 0)
@@ -141,7 +169,7 @@ internal sealed class frmSimilar : Form
     {
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
         _btnRun.Enabled = _btnBrowse.Enabled = _txtFolder.Enabled = _chkMove.Enabled = !busy;
-        _numDistance.Enabled = _numDifference.Enabled = !busy;
+        _numDistance.Enabled = _numDifference.Enabled = _chkVideos.Enabled = !busy;
         _btnCancel.Enabled = busy;
     }
 }

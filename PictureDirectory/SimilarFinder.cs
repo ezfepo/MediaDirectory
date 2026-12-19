@@ -115,20 +115,17 @@ internal static class SimilarFinder
             AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.Offline,
         };
 
-        string separator = Path.DirectorySeparatorChar.ToString();
         foreach (FileInfo file in new DirectoryInfo(root).EnumerateFiles("*", options))
         {
             // Folders starting with "_" are the app's own (_duplicates, _review, _originals, _similar...).
-            string relative = Path.GetRelativePath(root, file.FullName);
-            bool inSideFolder = relative.Split(separator).SkipLast(1).Any(part => part.StartsWith('_'));
-            if (!inSideFolder && Extensions.Contains(file.Extension.ToLowerInvariant()))
+            if (!IsInSideFolder(root, file.FullName) && Extensions.Contains(file.Extension.ToLowerInvariant()))
             {
                 yield return file;
             }
         }
     }
 
-    private static string MoveToSimilarFolder(string filePath, string folder)
+    internal static string MoveToSimilarFolder(string filePath, string folder)
     {
         Directory.CreateDirectory(folder);
         string name = Path.GetFileNameWithoutExtension(filePath);
@@ -143,7 +140,10 @@ internal static class SimilarFinder
         return destination;
     }
 
-    private static void AppendLog(string root, SimilarMatch match, string destination)
+    private static void AppendLog(string root, SimilarMatch match, string destination) =>
+        AppendLogRow(root, Row(match, destination));
+
+    internal static void AppendLogRow(string root, string row)
     {
         string log = Path.Combine(root, LogFileName);
         bool isNew = !File.Exists(log);
@@ -153,18 +153,27 @@ internal static class SimilarFinder
             writer.WriteLine("kept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions;moved_to");
         }
 
-        writer.WriteLine(Row(match, destination));
+        writer.WriteLine(row);
     }
 
-    private static string Row(SimilarMatch m, string? destination)
+    /// <summary>True for files inside a folder whose name starts with "_" (the app's own side folders).</summary>
+    internal static bool IsInSideFolder(string root, string filePath) =>
+        Path.GetRelativePath(root, filePath).Split(Path.DirectorySeparatorChar).SkipLast(1).Any(part => part.StartsWith('_'));
+
+    private static string Row(SimilarMatch m, string? destination) =>
+        Row(m.Keeper.Path, m.Copy.Path, m.Distance, m.Keeper.Size, m.Copy.Size,
+            m.Keeper.Width, m.Keeper.Height, m.Copy.Width, m.Copy.Height, destination);
+
+    internal static string Row(string keeper, string copy, int distance, long keeperSize, long copySize,
+        int keeperWidth, int keeperHeight, int copyWidth, int copyHeight, string? destination)
     {
-        string row = string.Join(';', Csv(m.Keeper.Path), Csv(m.Copy.Path), m.Distance.ToString(CultureInfo.InvariantCulture),
-            m.Keeper.Size.ToString(CultureInfo.InvariantCulture), m.Copy.Size.ToString(CultureInfo.InvariantCulture),
-            $"{m.Keeper.Width}x{m.Keeper.Height}", $"{m.Copy.Width}x{m.Copy.Height}");
+        string row = string.Join(';', Csv(keeper), Csv(copy), distance.ToString(CultureInfo.InvariantCulture),
+            keeperSize.ToString(CultureInfo.InvariantCulture), copySize.ToString(CultureInfo.InvariantCulture),
+            $"{keeperWidth}x{keeperHeight}", $"{copyWidth}x{copyHeight}");
         return destination is null ? row : $"{row};{Csv(destination)}";
     }
 
-    private static string Csv(string value) =>
+    internal static string Csv(string value) =>
         value.IndexOfAny([';', '"', '\n', '\r']) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
 
     private sealed record CachedImage(string Path, long Size, long LastWriteTicks, int Width, int Height, ulong[] Hashes)

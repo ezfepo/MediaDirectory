@@ -40,6 +40,9 @@ earliest). It does not recurse into subdirectories.
   A lesser copy needs a hash distance <= 6 AND dimensions or file size >= 20% smaller than its keeper; bursts (same dimensions, file numbers
   1-3 apart) never count. Copies go to `_similar` (never deleted) with `_similar-log.csv`; without the move option only `_similar-report.csv` is written.
   Folders starting with `_` are skipped.
+  Videos (`VideoSimilarity.cs`, `VideoFingerprint.cs`, option in the window / `--similar-videos`): ffmpeg extracts 3 gray 72x72 frames
+  (15/50/85% of the length), hashed like photos in 8 orientations (cache `_video-similarity-cache.tsv`). A lesser copy has about the same
+  length (+-2 s or 5%), distance <= 8 on every frame and dimensions or size >= 20% smaller. Same `_similar` folder and log.
 - `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.
 - `PictureDirectory/app.ico` — application icon (also used as the .exe icon via
   `ApplicationIcon` in the csproj).
