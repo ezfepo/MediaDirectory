@@ -4,9 +4,15 @@ using System.Text;
 
 namespace PictureDirectory;
 
-/// <summary>One video taken into account by the similarity search. <see cref="FrameHashes"/> is [frame][orientation].</summary>
-internal sealed record VideoEntry(string Path, long Size, int Width, int Height, double Seconds, ulong[][] FrameHashes)
+/// <summary>
+/// One video taken into account by the similarity search. <see cref="FrameHashes"/> is [frame][orientation];
+/// <see cref="Contrast"/> is the highest of its frames' (see <see cref="ImageHash.Contrast"/>).
+/// </summary>
+internal sealed record VideoEntry(string Path, long Size, int Width, int Height, double Seconds, ulong[][] FrameHashes, double Contrast = 255)
 {
+    /// <summary>Every frame is too even to compare (a dark pocket clip): never a copy, never kept for one.</summary>
+    public bool IsFlat => Contrast < ImageHash.FlatContrast;
+
     public long Pixels => (long)Width * Height;
 
     public int LongestSide => Math.Max(Width, Height);
@@ -32,6 +38,9 @@ internal static class VideoSimilarity
     public const int DefaultMaxDistance = 8;
 
     public const string CacheFileName = "_video-similarity-cache.tsv";
+
+    /// <summary>First line of the video cache; a cache written by another version is ignored and rebuilt.</summary>
+    internal const string CacheHeader = "#picturedirectory-video-similarity v2";
     public const string ReportFileName = "_similar-videos-report.csv";
 
     /// <summary>Extracts one <see cref="VideoFingerprint.FrameSide"/>-square gray frame at a time (in seconds). A seam so tests do not need ffmpeg.</summary>
@@ -41,6 +50,7 @@ internal static class VideoSimilarity
     public static bool SameLength(double a, double b) => Math.Abs(a - b) <= Math.Max(2, 0.05 * Math.Max(a, b));
 
     public static bool IsCopy(VideoEntry a, VideoEntry b, int maxDistance = DefaultMaxDistance, double minDifference = SimilarityRules.DefaultMinDifference) =>
+        !a.IsFlat && !b.IsFlat &&
         SameLength(a.Seconds, b.Seconds) &&
         VideoFingerprint.Distance(a.FrameHashes, b.FrameHashes) <= maxDistance &&
         (SimilarityRules.DiffersBy(a.LongestSide, b.LongestSide, minDifference) || SimilarityRules.DiffersBy(a.Size, b.Size, minDifference));
@@ -106,24 +116,39 @@ internal static class VideoSimilarity
         int done = 0;
         int unreadable = 0;
 
-        await Parallel.ForEachAsync(files, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 3 }, async (path, ct) =>
+        try
         {
-            var file = new FileInfo(path);
-            CachedVideo? video = cache.TryGetValue(path, out CachedVideo? hit) && hit.Matches(file) ? hit : await ReadAsync(file, ct);
-            if (video is null)
+            await Parallel.ForEachAsync(files, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 3 }, async (path, ct) =>
             {
-                Interlocked.Increment(ref unreadable);
-            }
-            else
-            {
-                fresh[path] = video;
-                entries.Add(new VideoEntry(path, file.Length, video.Width, video.Height, video.Seconds, video.FrameHashes));
-            }
+                var file = new FileInfo(path);
+                CachedVideo? video;
+                try
+                {
+                    video = cache.TryGetValue(path, out CachedVideo? hit) && hit.Matches(file) ? hit : await ReadAsync(file, ct);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    video = null; // gone or locked since the folder was listed
+                }
 
-            progress?.Report($"Reading videos: {Interlocked.Increment(ref done)} of {files.Count}");
-        });
+                if (video is null)
+                {
+                    Interlocked.Increment(ref unreadable);
+                }
+                else
+                {
+                    fresh[path] = video;
+                    entries.Add(new VideoEntry(path, file.Length, video.Width, video.Height, video.Seconds, video.FrameHashes, video.Contrast));
+                }
 
-        SaveCache(cachePath, cache, fresh);
+                progress?.Report($"Reading videos: {Interlocked.Increment(ref done)} of {files.Count}");
+            });
+        }
+        finally
+        {
+            // Also when cancelled: the videos already read do not have to be read again next time.
+            SaveCache(cachePath, cache, fresh);
+        }
 
         progress?.Report("Comparing videos...");
         List<VideoMatch> matches = FindCopies(entries, options.MaxDistance, options.MinDifference, token);
@@ -160,6 +185,7 @@ internal static class VideoSimilarity
         }
 
         var frames = new List<ulong[]>();
+        double contrast = 0;
         foreach (double position in VideoFingerprint.FramePositions)
         {
             byte[]? gray = await FrameGrabber(file.FullName, info.Seconds * position, token);
@@ -169,12 +195,64 @@ internal static class VideoSimilarity
             }
 
             frames.Add(VideoFingerprint.Hashes(gray));
+            contrast = Math.Max(contrast, ImageHash.Contrast(gray));
         }
 
-        return new CachedVideo(file.FullName, file.Length, file.LastWriteTimeUtc.Ticks, info.Width, info.Height, info.Seconds, [.. frames]);
+        return new CachedVideo(file.FullName, file.Length, file.LastWriteTimeUtc.Ticks, info.Width, info.Height, info.Seconds, contrast, [.. frames]);
     }
 
-    private static async Task<byte[]?> GrabFrameAsync(string path, double seconds, CancellationToken token)
+    private static Task<byte[]?> GrabFrameAsync(string path, double seconds, CancellationToken token) =>
+        FfmpegOutput(
+        [
+            "-v", "error", "-ss", seconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", path, "-frames:v", "1",
+            "-vf", $"scale={VideoFingerprint.FrameSide}:{VideoFingerprint.FrameSide}:flags=area,format=gray", "-f", "rawvideo", "-",
+        ], token);
+
+    /// <summary>
+    /// A frame of the video (one second in, or the first one for shorter videos) whose longest side is at most
+    /// <paramref name="maxSide"/>, for the review window. Null when ffmpeg cannot read it.
+    /// </summary>
+    public static async Task<Bitmap?> ThumbnailAsync(string path, int maxSide, CancellationToken token = default)
+    {
+        foreach (string seconds in new[] { "1", "0" })
+        {
+            byte[]? bytes;
+            try
+            {
+                bytes = await FfmpegOutput(
+                [
+                    "-v", "error", "-ss", seconds, "-i", path, "-frames:v", "1",
+                    "-vf", $"scale={maxSide}:{maxSide}:force_original_aspect_ratio=decrease",
+                    "-f", "image2pipe", "-c:v", "bmp", "-",
+                ], token).ConfigureAwait(false);
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                return null; // ffmpeg is not installed
+            }
+
+            if (bytes is { Length: > 0 })
+            {
+                try
+                {
+                    using var stream = new MemoryStream(bytes);
+                    using Image decoded = Image.FromStream(stream);
+                    return new Bitmap(decoded); // a copy that does not need the stream
+                }
+                catch (ArgumentException)
+                {
+                    return null;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Runs ffmpeg and returns what it wrote to its output, or null when it failed. A seam so tests do not need ffmpeg.</summary>
+    internal static Func<IReadOnlyList<string>, CancellationToken, Task<byte[]?>> FfmpegOutput { get; set; } = RunFfmpegAsync;
+
+    private static async Task<byte[]?> RunFfmpegAsync(IReadOnlyList<string> arguments, CancellationToken token)
     {
         var start = new ProcessStartInfo("ffmpeg")
         {
@@ -183,11 +261,7 @@ internal static class VideoSimilarity
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (string argument in new[]
-        {
-            "-v", "error", "-ss", seconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", path, "-frames:v", "1",
-            "-vf", $"scale={VideoFingerprint.FrameSide}:{VideoFingerprint.FrameSide}:flags=area,format=gray", "-f", "rawvideo", "-",
-        })
+        foreach (string argument in arguments)
         {
             start.ArgumentList.Add(argument);
         }
@@ -210,7 +284,7 @@ internal static class VideoSimilarity
         }
     }
 
-    private sealed record CachedVideo(string Path, long Size, long LastWriteTicks, int Width, int Height, double Seconds, ulong[][] FrameHashes)
+    private sealed record CachedVideo(string Path, long Size, long LastWriteTicks, int Width, int Height, double Seconds, double Contrast, ulong[][] FrameHashes)
     {
         public bool Matches(FileInfo file) => Size == file.Length && LastWriteTicks == file.LastWriteTimeUtc.Ticks;
     }
@@ -225,23 +299,30 @@ internal static class VideoSimilarity
 
         try
         {
-            foreach (string line in File.ReadLines(path))
+            using IEnumerator<string> lines = File.ReadLines(path).GetEnumerator();
+            if (!lines.MoveNext() || lines.Current.TrimStart('\uFEFF') != CacheHeader)
             {
-                string[] p = line.Split('\t');
-                if (p.Length == 7 &&
+                return result; // written by an older version: read again
+            }
+
+            while (lines.MoveNext())
+            {
+                string[] p = lines.Current.Split('\t');
+                if (p.Length == 8 &&
+                    double.TryParse(p[6], CultureInfo.InvariantCulture, out double contrast) &&
                     long.TryParse(p[1], CultureInfo.InvariantCulture, out long size) &&
                     long.TryParse(p[2], CultureInfo.InvariantCulture, out long ticks) &&
                     int.TryParse(p[3], CultureInfo.InvariantCulture, out int width) &&
                     int.TryParse(p[4], CultureInfo.InvariantCulture, out int height) &&
                     double.TryParse(p[5], CultureInfo.InvariantCulture, out double seconds) &&
-                    TryParseFrames(p[6], out ulong[][] frames))
+                    TryParseFrames(p[7], out ulong[][] frames))
                 {
                     string key = p[0].TrimStart('\uFEFF');
-                    result[key] = new CachedVideo(key, size, ticks, width, height, seconds, frames);
+                    result[key] = new CachedVideo(key, size, ticks, width, height, seconds, contrast, frames);
                 }
             }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A cache that cannot be read is just rebuilt.
         }
@@ -276,21 +357,18 @@ internal static class VideoSimilarity
 
     private static void SaveCache(string path, Dictionary<string, CachedVideo> old, IReadOnlyDictionary<string, CachedVideo> fresh)
     {
-        var merged = new Dictionary<string, CachedVideo>(old, StringComparer.OrdinalIgnoreCase);
-        foreach ((string key, CachedVideo value) in fresh)
-        {
-            merged[key] = value;
-        }
+        Dictionary<string, CachedVideo> merged = SimilarFinder.MergeCache(old, fresh);
 
         try
         {
             File.WriteAllLines(path, merged.Values.Select(c => string.Join('\t', c.Path,
                 c.Size.ToString(CultureInfo.InvariantCulture), c.LastWriteTicks.ToString(CultureInfo.InvariantCulture),
                 c.Width.ToString(CultureInfo.InvariantCulture), c.Height.ToString(CultureInfo.InvariantCulture),
-                c.Seconds.ToString("R", CultureInfo.InvariantCulture),
-                string.Join('|', c.FrameHashes.Select(f => string.Join(',', f.Select(h => h.ToString(CultureInfo.InvariantCulture))))))));
+                c.Seconds.ToString("R", CultureInfo.InvariantCulture), c.Contrast.ToString("0.##", CultureInfo.InvariantCulture),
+                string.Join('|', c.FrameHashes.Select(f => string.Join(',', f.Select(h => h.ToString(CultureInfo.InvariantCulture)))))))
+                .Prepend(CacheHeader));
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The cache is only a speed-up.
         }

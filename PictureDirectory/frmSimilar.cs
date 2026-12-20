@@ -107,7 +107,7 @@ internal sealed class frmSimilar : Form
 
         try
         {
-            SimilarSummary summary = await Task.Run(() => SimilarFinder.Run(options, progress, cancellation.Token));
+            SimilarSummary summary = await Task.Run(() => SimilarFinder.RunAsync(options, progress, cancellation.Token));
             List<SimilarCandidate> candidates = [.. summary.Matches.Select(SimilarCandidate.From)];
             string text = $"Pictures read: {summary.ImagesScanned}, lesser copies: {summary.Matches.Count}.";
             if (summary.Matches.Count > 0)

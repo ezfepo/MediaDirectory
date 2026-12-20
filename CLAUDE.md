@@ -36,12 +36,23 @@ earliest). It does not recurse into subdirectories.
 - `frmCompressResult.cs`, `GridFilterRow.cs`, `VideoMenu.cs` — result window with retry, per-column filters and the
   right-click menu of the compression screen.
 - `SimilarFinder.cs` + `SimilarityRules.cs` + `ImageHash.cs` + `frmSimilar.cs` — "Find similar..." window and headless `--similar [--move-similar]`.
-  64-bit dHash per image (stored for the 8 rotations/mirrors, so turned WhatsApp copies match) cached in `_similarity-cache.tsv`.
-  A lesser copy needs a hash distance <= 6 AND dimensions or file size >= 20% smaller than its keeper; bursts (same dimensions, file numbers
-  1-3 apart) never count. Copies go to `_similar` (never deleted) with `_similar-log.csv`; without the move option only `_similar-report.csv` is written.
+  Looks at `.jpg/.jpeg/.png/.heic/.webp` (HEIC/WebP need their Windows codecs). `WicImage.cs` decodes with WIC (scaled while decoding,
+  EXIF rotation applied, file read into memory first: much faster than a `FileStream` adapter) to a 72x72 gray grid; `ImageHash` makes
+  the 64-bit dHash (stored for the 8 rotations/mirrors, so turned WhatsApp copies match), shared with video frames.
+  Cached in `_similarity-cache.tsv`, whose first line holds `ImageHash.Version` (bump it whenever the hash changes; older caches are
+  rebuilt). Both caches drop entries of files that are gone, and are saved even when a run is cancelled.
+  `FindCopies` first finds near pairs in parallel (flat arrays), then walks the greedy keeper/copy rule; a test checks it against
+  the plain every-keeper walk. A move is skipped when the keeper no longer exists.
+  A lesser copy needs a hash distance <= 6 AND dimensions or file size >= 20% smaller than its keeper. Never copies:
+  bursts (same dimensions and names 1-3 file numbers apart, or shooting times in the name such as `IMG_20230115_103559` at most 10 s
+  apart, Samsung `(1)` same-second shots; a ` (2)` after a space is a copy, not a burst) and flat pictures/videos (contrast of the
+  9x8 hash grid below `ImageHash.FlatContrast`: pocket shots, blank pages, whose hashes are all zeros).
+  Copies go to `_similar` (never deleted) with `_similar-log.csv`; without the move option only `_similar-report.csv` is written.
+  The log is opened before the first move: if it cannot be written (open in Excel) nothing moves; a row that fails moves its file back.
   Folders starting with `_` are skipped. Files in reviewed day folders (`yyyy-MM-dd <description>`) are always kept, never moved.
-  The window only scans and writes the reports; moving happens in `frmSimilarReview` (thumbnails side by side, untick to keep).
-  Videos (`VideoSimilarity.cs`, `VideoFingerprint.cs`, option in the window / `--similar-videos`): ffmpeg extracts 3 gray 72x72 frames
+  The window only scans and writes the reports; moving happens in `frmSimilarReview` (thumbnails side by side, untick to keep;
+  thumbnails load in the background, videos show a frame taken by ffmpeg through the `VideoSimilarity.FfmpegOutput` seam).
+  Videos (`VideoSimilarity.cs`, `VideoFingerprint.cs`, option in the window / `--similar-videos`): ffmpeg extracts 3 gray 72x72 frames (cache with its own version line)
   (15/50/85% of the length), hashed like photos in 8 orientations (cache `_video-similarity-cache.tsv`). A lesser copy has about the same
   length (+-2 s or 5%), distance <= 8 on every frame and dimensions or size >= 20% smaller. Same `_similar` folder and log.
 - `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.

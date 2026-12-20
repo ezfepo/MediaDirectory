@@ -94,14 +94,25 @@ internal static class Program
                 }
             }
 
-            File.WriteAllText(progressPath, string.Join(Environment.NewLine,
+            List<string> lines =
+            [
                 $"Finished {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
-                v is null ? "" : $"Videos read: {v.VideosScanned}; lesser copies: {v.Matches.Count}; moved: {v.Moved}; errors: {v.Failed}",
                 $"Pictures read: {s.ImagesScanned}",
                 $"Unreadable: {s.Unreadable}",
                 $"Lesser copies found: {s.Matches.Count}",
                 $"Moved: {s.Moved}",
-                $"Errors: {s.Failed}"));
+                $"Errors: {s.Failed}",
+            ];
+            if (v is not null)
+            {
+                lines.Add($"Videos read: {v.VideosScanned}; unreadable: {v.Unreadable}; lesser copies: {v.Matches.Count}; moved: {v.Moved}; errors: {v.Failed}");
+            }
+            else if (videos)
+            {
+                lines.Add("Videos skipped: ffmpeg was not found.");
+            }
+
+            File.WriteAllLines(progressPath, lines);
             return 0;
         }
         catch (Exception ex)

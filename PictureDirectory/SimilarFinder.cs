@@ -33,51 +33,66 @@ internal static class SimilarFinder
     public const string LogFileName = "_similar-log.csv";
     public const string CacheFileName = "_similarity-cache.tsv";
 
-    private static readonly string[] Extensions = [".jpg", ".jpeg", ".png"];
+    /// <summary>First line of the cache; a cache made by another version of the hash is ignored and rebuilt.</summary>
+    internal static readonly string CacheHeader = $"#picturedirectory-similarity v{ImageHash.Version}";
 
-    public static SimilarSummary Run(SimilarOptions options, IProgress<string>? progress, CancellationToken cancellationToken = default)
+    /// <summary>HEIC and WebP are read when their Windows codecs are installed; otherwise they count as unreadable.</summary>
+    private static readonly string[] Extensions = [".jpg", ".jpeg", ".png", ".heic", ".webp"];
+
+    public static SimilarSummary Run(SimilarOptions options, IProgress<string>? progress, CancellationToken cancellationToken = default) =>
+        RunAsync(options, progress, cancellationToken).GetAwaiter().GetResult();
+
+    public static async Task<SimilarSummary> RunAsync(SimilarOptions options, IProgress<string>? progress, CancellationToken cancellationToken = default)
     {
         string root = Path.GetFullPath(options.Root);
         List<FileInfo> files = [.. EnumerateImages(root)];
-        Dictionary<string, CachedImage> cache = LoadCache(Path.Combine(root, CacheFileName));
+        string cachePath = Path.Combine(root, CacheFileName);
+        Dictionary<string, CachedImage> cache = LoadCache(cachePath);
 
         var entries = new System.Collections.Concurrent.ConcurrentBag<ImageEntry>();
         var fresh = new System.Collections.Concurrent.ConcurrentDictionary<string, CachedImage>(StringComparer.OrdinalIgnoreCase);
         int done = 0;
         int unreadable = 0;
 
-        Parallel.ForEach(files, new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, file =>
+        try
         {
-            CachedImage? cached = cache.TryGetValue(file.FullName, out CachedImage? hit) && hit.Matches(file) ? hit : null;
-            if (cached is null)
+            var parallel = new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) };
+            await Parallel.ForEachAsync(files, parallel, async (file, token) =>
             {
-                (ulong[] Hashes, int Width, int Height)? computed = ImageHash.Compute(file.FullName);
-                if (computed is { } c)
+                CachedImage? cached = cache.TryGetValue(file.FullName, out CachedImage? hit) && hit.Matches(file) ? hit : null;
+                if (cached is null)
                 {
-                    cached = new CachedImage(file.FullName, file.Length, file.LastWriteTimeUtc.Ticks, c.Width, c.Height, c.Hashes);
+                    var computed = await ImageHash.ComputeAsync(file.FullName, token).ConfigureAwait(false);
+                    if (computed is { } c)
+                    {
+                        cached = new CachedImage(file.FullName, file.Length, file.LastWriteTimeUtc.Ticks, c.Width, c.Height, c.Contrast, c.Hashes);
+                    }
                 }
-            }
 
-            if (cached is null)
-            {
-                Interlocked.Increment(ref unreadable);
-            }
-            else
-            {
-                fresh[file.FullName] = cached;
-                entries.Add(new ImageEntry(file.FullName, file.Length, cached.Width, cached.Height, cached.Hashes));
-            }
+                if (cached is null)
+                {
+                    Interlocked.Increment(ref unreadable);
+                }
+                else
+                {
+                    fresh[file.FullName] = cached;
+                    entries.Add(new ImageEntry(file.FullName, file.Length, cached.Width, cached.Height, cached.Hashes, cached.Contrast));
+                }
 
-            int n = Interlocked.Increment(ref done);
-            if (n % 25 == 0)
-            {
-                progress?.Report($"Reading images: {n} of {files.Count}");
-            }
-        });
+                int n = Interlocked.Increment(ref done);
+                if (n % 25 == 0)
+                {
+                    progress?.Report($"Reading images: {n} of {files.Count}");
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Also when cancelled: the pictures already read do not have to be read again next time.
+            SaveCache(cachePath, cache, fresh);
+        }
 
-        SaveCache(Path.Combine(root, CacheFileName), cache, fresh);
-
-        progress?.Report("Comparing images...");
+        progress?.Report($"Comparing {entries.Count} images...");
         List<SimilarMatch> matches = SimilarityRules.FindCopies(entries, options.MaxDistance, options.MinDifference, cancellationToken);
 
         (int moved, int failed) = options.MoveCopies
@@ -89,36 +104,90 @@ internal static class SimilarFinder
 
     /// <summary>
     /// Moves each copy to <see cref="SimilarFolder"/> under <paramref name="root"/> and logs it. A copy that
-    /// is gone or sits in a reviewed folder is left alone. Returns how many were moved and how many failed.
+    /// is gone or sits in a reviewed folder is left alone, and so is a copy whose keeper is no longer there
+    /// (otherwise the library would be left without any version of the picture). Returns how many were moved and how many failed;
+    /// the moved ones are also added to <paramref name="movedFiles"/> when given.
     /// </summary>
+    /// <remarks>
+    /// The log is the only record of where each file came from, so it is opened right before the first move: when it cannot be
+    /// written (open in Excel, for instance) nothing is moved and an <see cref="IOException"/> says why. If a row still cannot
+    /// be written, that file is moved back and the run stops with the same exception.
+    /// </remarks>
     public static (int Moved, int Failed) MoveCopies(string root, IEnumerable<SimilarCandidate> candidates,
-        IProgress<string>? progress, CancellationToken cancellationToken = default)
+        IProgress<string>? progress, CancellationToken cancellationToken = default, ICollection<SimilarCandidate>? movedFiles = null)
     {
+        List<SimilarCandidate> list = [.. candidates];
+        if (list.Count == 0)
+        {
+            return (0, 0);
+        }
+
+        StreamWriter? log = null;
         int moved = 0;
         int failed = 0;
-        foreach (SimilarCandidate c in candidates)
+        foreach (SimilarCandidate c in list)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!File.Exists(c.CopyPath) || SimilarityRules.IsInReviewedFolder(c.CopyPath))
+            if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath) || SimilarityRules.IsInReviewedFolder(c.CopyPath))
             {
                 failed++;
                 continue;
             }
 
+            log ??= OpenLog(root);
+            string destination;
             try
             {
-                string destination = MoveToSimilarFolder(c.CopyPath, Path.Combine(root, SimilarFolder));
-                AppendLogRow(root, Row(c, destination));
-                moved++;
-                progress?.Report($"Moved {moved}");
+                destination = MoveToSimilarFolder(c.CopyPath, Path.Combine(root, SimilarFolder));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                failed++;
+                failed++; // locked or no permission: it stays where it is
+                continue;
             }
+
+            try
+            {
+                log.WriteLine(Row(c, destination));
+                log.Flush();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                File.Move(destination, c.CopyPath); // back where it was, so no move goes unrecorded
+                throw new IOException($"Could not write {LogFileName}; {c.CopyPath} was left where it was.", ex);
+            }
+
+            moved++;
+            movedFiles?.Add(c);
+            progress?.Report($"Moved {moved}");
         }
 
+        log?.Dispose();
         return (moved, failed);
+    }
+
+    /// <summary>Opens the move log for appending (writing its header when it is new).</summary>
+    private static StreamWriter OpenLog(string root)
+    {
+        string path = Path.Combine(root, LogFileName);
+        try
+        {
+            Directory.CreateDirectory(root);
+            bool isNew = !File.Exists(path) || new FileInfo(path).Length == 0;
+            var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+            var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew));
+            if (isNew)
+            {
+                writer.WriteLine("kept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions;moved_to");
+                writer.Flush();
+            }
+
+            return writer;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"Nothing was moved: {LogFileName} cannot be written (is it open in another program?).", ex);
+        }
     }
 
     /// <summary>Report of the matches that were found, for the dry run (nothing is moved).</summary>
@@ -169,19 +238,6 @@ internal static class SimilarFinder
         return destination;
     }
 
-    internal static void AppendLogRow(string root, string row)
-    {
-        string log = Path.Combine(root, LogFileName);
-        bool isNew = !File.Exists(log);
-        using var writer = new StreamWriter(log, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-        if (isNew)
-        {
-            writer.WriteLine("kept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions;moved_to");
-        }
-
-        writer.WriteLine(row);
-    }
-
     /// <summary>True for files inside a folder whose name starts with "_" (the app's own side folders).</summary>
     internal static bool IsInSideFolder(string root, string filePath) =>
         Path.GetRelativePath(root, filePath).Split(Path.DirectorySeparatorChar).SkipLast(1).Any(part => part.StartsWith('_'));
@@ -204,7 +260,7 @@ internal static class SimilarFinder
     internal static string Csv(string value) =>
         value.IndexOfAny([';', '"', '\n', '\r']) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
 
-    private sealed record CachedImage(string Path, long Size, long LastWriteTicks, int Width, int Height, ulong[] Hashes)
+    private sealed record CachedImage(string Path, long Size, long LastWriteTicks, int Width, int Height, double Contrast, ulong[] Hashes)
     {
         public bool Matches(FileInfo file) => Size == file.Length && LastWriteTicks == file.LastWriteTimeUtc.Ticks;
     }
@@ -219,20 +275,27 @@ internal static class SimilarFinder
 
         try
         {
-            foreach (string line in File.ReadLines(path))
+            using IEnumerator<string> lines = File.ReadLines(path).GetEnumerator();
+            if (!lines.MoveNext() || lines.Current.TrimStart('\uFEFF') != CacheHeader)
             {
-                string[] p = line.Split('\t');
-                if (p.Length == 6 && TryParseHashes(p[5], out ulong[] hashes) &&
+                return result; // made by an older hash: computed again
+            }
+
+            while (lines.MoveNext())
+            {
+                string[] p = lines.Current.Split('\t');
+                if (p.Length == 7 && TryParseHashes(p[6], out ulong[] hashes) &&
+                    double.TryParse(p[5], CultureInfo.InvariantCulture, out double contrast) &&
                     long.TryParse(p[1], CultureInfo.InvariantCulture, out long size) &&
                     long.TryParse(p[2], CultureInfo.InvariantCulture, out long ticks) &&
                     int.TryParse(p[3], CultureInfo.InvariantCulture, out int width) &&
                     int.TryParse(p[4], CultureInfo.InvariantCulture, out int height))
                 {
-                    result[p[0].TrimStart('\uFEFF')] = new CachedImage(p[0].TrimStart('\uFEFF'), size, ticks, width, height, hashes);
+                    result[p[0]] = new CachedImage(p[0], size, ticks, width, height, contrast, hashes);
                 }
             }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A cache that cannot be read is just rebuilt.
         }
@@ -255,23 +318,43 @@ internal static class SimilarFinder
         return hashes.Length == 8;
     }
 
-    private static void SaveCache(string path, Dictionary<string, CachedImage> old, IReadOnlyDictionary<string, CachedImage> fresh)
+    /// <summary>
+    /// What was read this time, plus the old entries of files that were not read but are still there (unreadable
+    /// this time, for instance). Entries of files that are gone (moved, renamed, deleted) are dropped, so the cache does not keep growing.
+    /// </summary>
+    internal static Dictionary<string, T> MergeCache<T>(IReadOnlyDictionary<string, T> old, IReadOnlyDictionary<string, T> fresh)
     {
-        // Entries for files that were not seen this time (moved, or another run on a subfolder) are kept.
-        var merged = new Dictionary<string, CachedImage>(old, StringComparer.OrdinalIgnoreCase);
-        foreach ((string key, CachedImage value) in fresh)
+        var merged = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+        foreach ((string key, T value) in old)
+        {
+            if (!fresh.ContainsKey(key) && File.Exists(key))
+            {
+                merged[key] = value;
+            }
+        }
+
+        foreach ((string key, T value) in fresh)
         {
             merged[key] = value;
         }
+
+        return merged;
+    }
+
+    private static void SaveCache(string path, Dictionary<string, CachedImage> old, IReadOnlyDictionary<string, CachedImage> fresh)
+    {
+        Dictionary<string, CachedImage> merged = MergeCache(old, fresh);
 
         try
         {
             File.WriteAllLines(path, merged.Values.Select(c => string.Join('\t', c.Path,
                 c.Size.ToString(CultureInfo.InvariantCulture), c.LastWriteTicks.ToString(CultureInfo.InvariantCulture),
                 c.Width.ToString(CultureInfo.InvariantCulture), c.Height.ToString(CultureInfo.InvariantCulture),
-                string.Join(',', c.Hashes.Select(h => h.ToString(CultureInfo.InvariantCulture))))));
+                c.Contrast.ToString("0.##", CultureInfo.InvariantCulture),
+                string.Join(',', c.Hashes.Select(h => h.ToString(CultureInfo.InvariantCulture)))))
+                .Prepend(CacheHeader));
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The cache is only a speed-up.
         }

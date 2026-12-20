@@ -34,6 +34,45 @@ public class ProgramTests
         Assert.Contains("Doubtful: 1", report);
     }
 
+    private static void Scene(string path, int width, int height)
+    {
+        using var bitmap = new System.Drawing.Bitmap(width, height);
+        using (var g = System.Drawing.Graphics.FromImage(bitmap))
+        {
+            g.Clear(System.Drawing.Color.Black);
+            g.FillRectangle(System.Drawing.Brushes.White, 0, 0, width / 2, height / 3);
+            g.FillRectangle(System.Drawing.Brushes.Gray, width / 2, height / 3, width / 2, height / 3);
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Jpeg);
+    }
+
+    [Fact]
+    public void Headless_similar_only_reports_unless_asked_to_move()
+    {
+        using var dir = new TempFolder();
+        string big = dir.Combine("2020", "IMG_0412.jpg");
+        string small = dir.Combine("2020", "IMG-20200101-WA0001.jpg");
+        Scene(big, 1600, 1200);
+        Scene(small, 400, 300);
+
+        Assert.Equal(0, RunProgram("--dir", dir.Path, "--similar"));
+        Assert.True(File.Exists(small));
+        Assert.True(File.Exists(dir.Combine("_similar-report.csv")));
+        string summary = File.ReadAllText(dir.Combine("_picturedirectory-progress.txt"));
+        Assert.Contains("Pictures read: 2", summary);
+        Assert.Contains("Lesser copies found: 1", summary);
+        Assert.Contains("Moved: 0", summary);
+        Assert.DoesNotContain("Videos", summary);
+
+        Assert.Equal(0, RunProgram("--dir", dir.Path, "--similar", "--move-similar"));
+        Assert.False(File.Exists(small));
+        Assert.True(File.Exists(big));
+        Assert.True(File.Exists(dir.Combine(SimilarFinder.SimilarFolder, "IMG-20200101-WA0001.jpg")));
+        Assert.Contains("Moved: 1", File.ReadAllText(dir.Combine("_picturedirectory-progress.txt")));
+    }
+
     [Fact]
     public void Headless_options_are_honored()
     {
