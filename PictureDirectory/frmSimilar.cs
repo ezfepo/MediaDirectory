@@ -36,7 +36,8 @@ internal sealed class frmSimilar : Form
             AutoSize = true,
             Text = "Finds pictures that look like another one but differ by at least the given amount in size or dimensions " +
                    "(for example the WhatsApp version of a camera photo, even turned or mirrored). " +
-                   "Shots of one burst (same dimensions, consecutive numbers) are not copies.",
+                   "Shots of one burst (same dimensions, consecutive numbers or taken seconds apart) and nearly plain pictures " +
+                   "(black, blank) are never copies.",
             MaximumSize = new Size(730, 0),
         };
         layout.Controls.Add(info, 0, 1);
@@ -71,6 +72,11 @@ internal sealed class frmSimilar : Form
         layout.Controls.Add(_lblStatus, 0, 6);
         layout.SetColumnSpan(_lblStatus, 2);
         Controls.Add(layout);
+        AcceptButton = _btnRun;
+
+        // The texts wrap differently with each display scale, so the height comes from the content once the window
+        // is scaled; a fixed height cut off the buttons at 125-150%.
+        Load += (_, _) => ClientSize = new Size(ClientSize.Width, layout.GetPreferredSize(new Size(ClientSize.Width, 0)).Height);
 
         _btnBrowse.Click += (_, _) =>
         {
