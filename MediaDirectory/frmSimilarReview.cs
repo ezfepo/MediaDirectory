@@ -45,7 +45,7 @@ internal sealed class frmSimilarReview : Form
         _root = root;
         _candidates = [.. candidates];
 
-        Text = $"Review similar files ({_candidates.Count})";
+        Text = $"Review near duplicates ({_candidates.Count})";
         ClientSize = new Size(1000, 700);
         StartPosition = FormStartPosition.CenterParent;
         CancelButton = _btnClose;

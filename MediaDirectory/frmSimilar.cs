@@ -7,8 +7,8 @@ internal sealed class frmSimilar : Form
     private readonly Button _btnBrowse = new() { Text = "Browse...", AutoSize = true };
     private readonly NumericUpDown _numDistance = new() { Minimum = 0, Maximum = 20, Value = SimilarityRules.DefaultMaxDistance, Width = 60 };
     private readonly NumericUpDown _numDifference = new() { Minimum = 5, Maximum = 90, Value = (decimal)(SimilarityRules.DefaultMinDifference * 100), Width = 60 };
-    private readonly CheckBox _chkVideos = new() { Text = "Also look for similar videos (needs ffmpeg; slower)", AutoSize = true };
-    private readonly Button _btnRun = new() { Text = "Find similar", AutoSize = true };
+    private readonly CheckBox _chkVideos = new() { Text = "Also look for near duplicate videos (needs ffmpeg; slower)", AutoSize = true };
+    private readonly Button _btnRun = new() { Text = "Find near duplicates", AutoSize = true };
     private readonly Button _btnCancel = new() { Text = "Cancel", AutoSize = true, Enabled = false };
     private readonly Label _lblStatus = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
     private readonly FolderBrowserDialog _folderDialog = new();
@@ -16,7 +16,7 @@ internal sealed class frmSimilar : Form
 
     public frmSimilar(string folder)
     {
-        Text = "Find similar pictures";
+        Text = "Near duplicates";
         ClientSize = new Size(760, 250);
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;

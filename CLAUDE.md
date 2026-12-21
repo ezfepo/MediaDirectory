@@ -35,7 +35,7 @@ earliest). It does not recurse into subdirectories.
 - `FfmpegInstaller.cs` — offers to install `ffmpeg` through winget when it is missing.
 - `frmCompressResult.cs`, `GridFilterRow.cs`, `VideoMenu.cs` — result window with retry, per-column filters and the
   right-click menu of the compression screen.
-- `SimilarFinder.cs` + `SimilarityRules.cs` + `ImageHash.cs` + `frmSimilar.cs` — "Find similar..." window and headless `--similar [--move-similar]`.
+- `SimilarFinder.cs` + `SimilarityRules.cs` + `ImageHash.cs` + `frmSimilar.cs` — "Near duplicates..." window and headless `--similar [--move-similar]`.
   Looks at `.jpg/.jpeg/.png/.heic/.webp` (HEIC/WebP need their Windows codecs). `WicImage.cs` decodes with WIC (scaled while decoding,
   EXIF rotation applied, file read into memory first: much faster than a `FileStream` adapter) to a 72x72 gray grid; `ImageHash` makes
   the 64-bit dHash (stored for the 8 rotations/mirrors, so turned WhatsApp copies match), shared with video frames.

@@ -59,7 +59,7 @@
             this.btnSimilar.Name = "btnSimilar";
             this.btnSimilar.Size = new System.Drawing.Size(150, 31);
             this.btnSimilar.TabIndex = 3;
-            this.btnSimilar.Text = "Find similar...";
+            this.btnSimilar.Text = "Near duplicates...";
             this.btnSimilar.UseVisualStyleBackColor = true;
             this.btnSimilar.Click += new System.EventHandler(this.btnSimilar_Click);
             // 
