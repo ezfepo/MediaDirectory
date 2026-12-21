@@ -12,7 +12,7 @@ internal sealed class SettingsView : UserControl
     private readonly Button _clearRecent = Theme.SecondaryButton("Clear the list");
     private readonly NumericUpDown _distance = Number(AppSettings.MinDistance, AppSettings.MaxDistance, 0, 1);
     private readonly NumericUpDown _difference = Number(AppSettings.MinDifferencePercent, AppSettings.MaxDifferencePercent, 0, 1);
-    private readonly CheckBox _videos = new() { Text = "Also look for near duplicate videos (needs ffmpeg, slower)", AutoSize = true };
+    private readonly ComboBox _media = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120, Anchor = AnchorStyles.Right };
     private readonly LinkLabel _resetNear = new() { Text = "Reset to the defaults", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
     private readonly NumericUpDown _mbps = Number((decimal)AppSettings.MinMbps, (decimal)AppSettings.MaxMbps, 1, 0.5m);
     private readonly CheckBox _fast = new() { Text = "Fast mode (quicker, slightly lower quality)", AutoSize = true };
@@ -60,7 +60,9 @@ internal sealed class SettingsView : UserControl
         near.AddRow(Theme.HeadingLabel("Near duplicates"));
         near.AddRow(Row(new Label { Text = "Max. hash distance (0-20)", AutoSize = true, Anchor = AnchorStyles.Left }, _distance));
         near.AddRow(Row(new Label { Text = "Min. difference in size or dimensions (%)", AutoSize = true, Anchor = AnchorStyles.Left }, _difference));
-        near.AddRow(_videos);
+        _media.Items.AddRange([.. Enum.GetNames<NearDuplicateMedia>()]);
+        near.AddRow(Row(new Label { Text = "Look at", AutoSize = true, Anchor = AnchorStyles.Left }, _media));
+        near.AddRow(Theme.MutedLabel("Videos need ffmpeg and take longer.", Theme.Small));
         near.AddRow(_resetNear);
         right.Controls.Add(near);
 
@@ -80,13 +82,13 @@ internal sealed class SettingsView : UserControl
         _clearRecent.Click += (_, _) => Store(() => _settings.RecentFolders.Clear());
         _distance.ValueChanged += (_, _) => Store(() => _settings.NearDuplicateMaxDistance = (int)_distance.Value);
         _difference.ValueChanged += (_, _) => Store(() => _settings.NearDuplicateMinDifferencePercent = (int)_difference.Value);
-        _videos.CheckedChanged += (_, _) => Store(() => _settings.NearDuplicateVideos = _videos.Checked);
+        _media.SelectedIndexChanged += (_, _) => Store(() => _settings.NearDuplicateMedia = (NearDuplicateMedia)Math.Max(0, _media.SelectedIndex));
         _resetNear.LinkClicked += (_, _) =>
         {
             var defaults = new AppSettings();
             _settings.NearDuplicateMaxDistance = defaults.NearDuplicateMaxDistance;
             _settings.NearDuplicateMinDifferencePercent = defaults.NearDuplicateMinDifferencePercent;
-            _settings.NearDuplicateVideos = defaults.NearDuplicateVideos;
+            _settings.NearDuplicateMedia = defaults.NearDuplicateMedia;
             _save();
             LoadValues();
         };
@@ -116,7 +118,7 @@ internal sealed class SettingsView : UserControl
         _remember.Checked = _settings.RememberRecentFolders;
         _distance.Value = _settings.NearDuplicateMaxDistance;
         _difference.Value = _settings.NearDuplicateMinDifferencePercent;
-        _videos.Checked = _settings.NearDuplicateVideos;
+        _media.SelectedIndex = (int)_settings.NearDuplicateMedia;
         _mbps.Value = (decimal)_settings.VideoTargetMbps;
         _fast.Checked = _settings.VideoFastMode;
         _loading = false;

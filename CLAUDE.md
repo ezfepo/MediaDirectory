@@ -18,12 +18,14 @@ earliest). It does not recurse into subdirectories.
   `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_mediadirectory-progress.txt`.
 - `MediaDirectory/frmMain.cs` — the main window, built in code (no designer file): side menu, library under it, one
   page per section (Ctrl+1..4), kept alive so a section keeps running while another is shown; the window does not
-  close while one is busy. `frmSimilar` and `frmCompress` are shown inside it as pages (`TopLevel = false`) until
-  their own phase of the UI revamp; their dialogs use `DialogOwner` (the main window).
+  close while one is busy. `frmCompress` is shown inside it as a page (`TopLevel = false`) until its own phase of
+  the UI revamp; its dialogs use `DialogOwner` (the main window).
 - `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `ThinProgressBar`,
   `SortView` (choose → sorting with progress, counts per destination and the last moves, Cancel → result with links to
   the folders and the run log; a preview shows the decisions in a list filtered by the tiles, with Save the list and
-  Sort these files, and Enter never starts moving after a preview) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
+  Sort these files, and Enter never starts moving after a preview), `NearDuplicatesView` (folder, Pictures/Videos/Both and how
+  close → search with progress and Cancel → every copy next to its keeper, ticked, filtered by kind, Move checked copies;
+  Enter only starts a search), `ThumbnailLoader` (background thumbnails, reusable) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
   (`AutoScaleMode.Dpi`), so pages are created in its constructor; auto-sized buttons must use `GrowAndShrink`.
 - `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
   (library, recent folders, sort options, near-duplicate and video defaults, window size). Loading never throws:
@@ -52,7 +54,9 @@ earliest). It does not recurse into subdirectories.
 - `FfmpegInstaller.cs` — offers to install `ffmpeg` through winget when it is missing.
 - `frmCompressResult.cs`, `GridFilterRow.cs`, `VideoMenu.cs` — result window with retry, per-column filters and the
   right-click menu of the compression screen.
-- `SimilarFinder.cs` + `SimilarityRules.cs` + `ImageHash.cs` + `frmSimilar.cs` — "Near duplicates..." window and headless `--similar [--move-similar]`.
+- `SimilarFinder.cs` + `SimilarityRules.cs` + `ImageHash.cs` + `NearDuplicateSearch.cs` — the Near duplicates page and headless `--similar [--move-similar]`.
+  `NearDuplicateSearch` runs pictures, videos or both (videos are skipped without ffmpeg, through the `VideoToolAvailable` seam),
+  reports a `ScanProgress` (stage, done/total) and writes the reports; it never moves anything.
   Looks at `.jpg/.jpeg/.png/.heic/.webp` (HEIC/WebP need their Windows codecs). `WicImage.cs` decodes with WIC (scaled while decoding,
   EXIF rotation applied, file read into memory first: much faster than a `FileStream` adapter) to a 72x72 gray grid; `ImageHash` makes
   the 64-bit dHash (stored for the 8 rotations/mirrors, so turned WhatsApp copies match), shared with video frames.
@@ -69,9 +73,9 @@ earliest). It does not recurse into subdirectories.
   Copies go to `_similar` (never deleted) with `_similar-log.csv`; without the move option only `_similar-report.csv` is written.
   The log is opened before the first move: if it cannot be written (open in Excel) nothing moves; a row that fails moves its file back.
   Folders starting with `_` are skipped. Files in reviewed day folders (`yyyy-MM-dd <description>`) are always kept, never moved.
-  The window only scans and writes the reports; moving happens in `frmSimilarReview` (thumbnails side by side, untick to keep;
+  The search only scans and writes the reports; moving happens after the review on the page (thumbnails side by side, untick to keep;
   thumbnails load in the background, videos show a frame taken by ffmpeg through the `VideoSimilarity.FfmpegOutput` seam).
-  Videos (`VideoSimilarity.cs`, `VideoFingerprint.cs`, option in the window / `--similar-videos`): ffmpeg extracts 3 gray 72x72 frames (cache with its own version line)
+  Videos (`VideoSimilarity.cs`, `VideoFingerprint.cs`, Videos/Both on the page / `--similar-videos`): ffmpeg extracts 3 gray 72x72 frames (cache with its own version line)
   (15/50/85% of the length), hashed like photos in 8 orientations (cache `_video-similarity-cache.tsv`). A lesser copy has about the same
   length (+-2 s or 5%), distance <= 8 on every frame and dimensions or size >= 20% smaller. Same `_similar` folder and log.
 - `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.

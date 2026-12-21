@@ -32,7 +32,8 @@ public class AppSettingsTests
             UseClassifier = false,
             NearDuplicateMaxDistance = 8,
             NearDuplicateMinDifferencePercent = 30,
-            NearDuplicateVideos = true,
+            NearDuplicateMedia = NearDuplicateMedia.Videos,
+            NearDuplicateFolder = @"D:\Pictures\2024",
             VideoTargetMbps = 4.5,
             VideoFastMode = true,
             LastSection = "settings",
@@ -52,7 +53,10 @@ public class AppSettingsTests
         Assert.False(read.UseClassifier);
         Assert.Equal(8, read.NearDuplicateMaxDistance);
         Assert.Equal(30, read.NearDuplicateMinDifferencePercent);
-        Assert.True(read.NearDuplicateVideos);
+        Assert.Equal(NearDuplicateMedia.Videos, read.NearDuplicateMedia);
+        Assert.Equal(@"D:\Pictures\2024", read.NearDuplicateFolder);
+        Assert.Contains("\"Videos\"", File.ReadAllText(path)); // readable in the file, not a number
+        Assert.DoesNotContain("NearDuplicateVideos", File.ReadAllText(path));
         Assert.Equal(4.5, read.VideoTargetMbps);
         Assert.True(read.VideoFastMode);
         Assert.Equal("settings", read.LastSection);
@@ -145,7 +149,31 @@ public class AppSettingsTests
 
         Assert.False(new AppSettings().Save(Path.Combine(blocker, "settings.json")));
     }
+
+    [Theory]
+    [InlineData("true", "Both")]
+    [InlineData("false", "Pictures")]
+    public void The_old_videos_option_becomes_the_media_choice(string videos, string expected)
+    {
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json", $$"""{ "NearDuplicateVideos": {{videos}} }""");
+
+        AppSettings read = AppSettings.Load(path);
+
+        Assert.Equal(Enum.Parse<NearDuplicateMedia>(expected), read.NearDuplicateMedia);
+        Assert.Null(read.LegacyNearDuplicateVideos);
+    }
+
+    [Fact]
+    public void An_unknown_media_number_falls_back_to_pictures()
+    {
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json", """{ "NearDuplicateMedia": 7 }""");
+
+        Assert.Equal(NearDuplicateMedia.Pictures, AppSettings.Load(path).NearDuplicateMedia);
+    }
 }
+
 
 public class SortSummaryTests
 {

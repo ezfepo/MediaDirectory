@@ -21,6 +21,12 @@ internal sealed record SimilarCandidate(
         m.Keeper.Width, m.Keeper.Height, m.Copy.Width, m.Copy.Height, IsVideo: true);
 }
 
+/// <summary>What a near-duplicate search is doing.</summary>
+internal enum ScanStage { ReadingPictures, ComparingPictures, ReadingVideos, ComparingVideos }
+
+/// <summary>Progress of a near-duplicate search: <paramref name="Total"/> is 0 while the stage cannot be counted.</summary>
+internal sealed record ScanProgress(ScanStage Stage, int Done, int Total);
+
 internal sealed record SimilarSummary(int ImagesScanned, int Unreadable, IReadOnlyList<SimilarMatch> Matches, int Moved, int Failed);
 
 /// <summary>
@@ -42,7 +48,9 @@ internal static class SimilarFinder
     public static SimilarSummary Run(SimilarOptions options, IProgress<string>? progress, CancellationToken cancellationToken = default) =>
         RunAsync(options, progress, cancellationToken).GetAwaiter().GetResult();
 
-    public static async Task<SimilarSummary> RunAsync(SimilarOptions options, IProgress<string>? progress, CancellationToken cancellationToken = default)
+    /// <param name="scan">Optional: how many pictures were read so far, for a progress bar.</param>
+    public static async Task<SimilarSummary> RunAsync(SimilarOptions options, IProgress<string>? progress, CancellationToken cancellationToken = default,
+        IProgress<ScanProgress>? scan = null)
     {
         string root = Path.GetFullPath(options.Root);
         List<FileInfo> files = [.. EnumerateImages(root)];
@@ -53,6 +61,7 @@ internal static class SimilarFinder
         var fresh = new System.Collections.Concurrent.ConcurrentDictionary<string, CachedImage>(StringComparer.OrdinalIgnoreCase);
         int done = 0;
         int unreadable = 0;
+        scan?.Report(new ScanProgress(ScanStage.ReadingPictures, 0, files.Count));
 
         try
         {
@@ -84,6 +93,11 @@ internal static class SimilarFinder
                 {
                     progress?.Report($"Reading images: {n} of {files.Count}");
                 }
+
+                if (n % 5 == 0 || n == files.Count)
+                {
+                    scan?.Report(new ScanProgress(ScanStage.ReadingPictures, n, files.Count));
+                }
             }).ConfigureAwait(false);
         }
         finally
@@ -93,6 +107,7 @@ internal static class SimilarFinder
         }
 
         progress?.Report($"Comparing {entries.Count} images...");
+        scan?.Report(new ScanProgress(ScanStage.ComparingPictures, 0, 0));
         List<SimilarMatch> matches = SimilarityRules.FindCopies(entries, options.MaxDistance, options.MinDifference, cancellationToken);
 
         (int moved, int failed) = options.MoveCopies

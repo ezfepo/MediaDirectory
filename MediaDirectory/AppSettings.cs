@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MediaDirectory;
 
@@ -17,7 +18,7 @@ internal sealed class AppSettings
     public const double MinMbps = 2;
     public const double MaxMbps = 20;
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
     public static string Folder { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaDirectory");
@@ -40,7 +41,15 @@ internal sealed class AppSettings
 
     public int NearDuplicateMaxDistance { get; set; } = SimilarityRules.DefaultMaxDistance;
     public int NearDuplicateMinDifferencePercent { get; set; } = (int)Math.Round(SimilarityRules.DefaultMinDifference * 100);
-    public bool NearDuplicateVideos { get; set; }
+    public NearDuplicateMedia NearDuplicateMedia { get; set; } = NearDuplicateMedia.Pictures;
+
+    /// <summary>The folder last searched for near duplicates; empty means the library.</summary>
+    public string NearDuplicateFolder { get; set; } = "";
+
+    /// <summary>Read from files written before <see cref="NearDuplicateMedia"/>: true meant pictures and videos.</summary>
+    [JsonPropertyName("NearDuplicateVideos")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyNearDuplicateVideos { get; set; }
 
     public double VideoTargetMbps { get; set; } = VideoCompressor.DefaultMbps;
     public bool VideoFastMode { get; set; }
@@ -133,6 +142,14 @@ internal sealed class AppSettings
             .Take(RememberRecentFolders ? MaxRecentFolders : 0)];
         NearDuplicateMaxDistance = Math.Clamp(NearDuplicateMaxDistance, MinDistance, MaxDistance);
         NearDuplicateMinDifferencePercent = Math.Clamp(NearDuplicateMinDifferencePercent, MinDifferencePercent, MaxDifferencePercent);
+        if (LegacyNearDuplicateVideos == true && NearDuplicateMedia == NearDuplicateMedia.Pictures)
+        {
+            NearDuplicateMedia = NearDuplicateMedia.Both;
+        }
+
+        LegacyNearDuplicateVideos = null;
+        NearDuplicateMedia = Enum.IsDefined(NearDuplicateMedia) ? NearDuplicateMedia : NearDuplicateMedia.Pictures;
+        NearDuplicateFolder = (NearDuplicateFolder ?? "").Trim();
         VideoTargetMbps = double.IsFinite(VideoTargetMbps)
             ? Math.Round(Math.Clamp(VideoTargetMbps, MinMbps, MaxMbps), 1)
             : VideoCompressor.DefaultMbps;

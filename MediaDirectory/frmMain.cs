@@ -26,7 +26,7 @@ internal sealed class frmMain : Form
     private readonly ToolTip _tips = new();
     private readonly List<(string Key, NavButton Button, Control Page)> _sections = [];
     private readonly SortView _sort;
-    private readonly frmSimilar _near;
+    private readonly NearDuplicatesView _near;
     private readonly frmCompress _compress;
     private readonly SettingsView _settingsView;
     private string _current = "";
@@ -53,8 +53,7 @@ internal sealed class frmMain : Form
         KeyPreview = true;
 
         _sort = new SortView(settings, Save);
-        string library = Directory.Exists(settings.LibraryPath) ? settings.LibraryPath : settings.RecentFolders.FirstOrDefault() ?? "";
-        _near = Embed(new frmSimilar(library, settings, Save));
+        _near = new NearDuplicatesView(settings, Save);
         _compress = Embed(new frmCompress(settings.RecentFolders.FirstOrDefault() ?? "", settings.LibraryPath, settings, Save));
         _settingsView = new SettingsView(settings, Save);
         _settingsView.Changed += (_, _) => SettingsChanged();
@@ -69,8 +68,7 @@ internal sealed class frmMain : Form
         };
         nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         nav.Controls.Add(AddSection(SortKey, "Sort new files", Theme.GlyphSort, _sort));
-        nav.Controls.Add(AddSection(NearKey, "Near duplicates", Theme.GlyphCopies,
-            Frame("Near duplicates", "Smaller or lower-quality copies of the same photo or video, such as WhatsApp versions.", _near)));
+        nav.Controls.Add(AddSection(NearKey, "Near duplicates", Theme.GlyphCopies, _near));
         nav.Controls.Add(AddSection(CompressKey, "Compress videos", Theme.GlyphVideo,
             Frame("Compress videos", "Re-encodes large videos to H.265. Originals are kept in _originals.", _compress)));
         var filler = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
@@ -182,7 +180,12 @@ internal sealed class frmMain : Form
             }
         }
 
-        AcceptButton = key == SortKey ? _sort.RunButton : null;
+        AcceptButton = key switch
+        {
+            SortKey => _sort.RunButton,
+            NearKey => _near.RunButton,
+            _ => null,
+        };
         _settings.LastSection = key;
         Save();
     }
@@ -191,6 +194,7 @@ internal sealed class frmMain : Form
     {
         ShowLibrary();
         _sort.RefreshRecentFolders();
+        _near.ApplySettings();
     }
 
     private void ShowLibrary()
