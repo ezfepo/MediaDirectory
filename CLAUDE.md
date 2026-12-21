@@ -22,7 +22,8 @@ earliest). It does not recurse into subdirectories.
   their own phase of the UI revamp; their dialogs use `DialogOwner` (the main window).
 - `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `ThinProgressBar`,
   `SortView` (choose → sorting with progress, counts per destination and the last moves, Cancel → result with links to
-  the folders and the run log) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
+  the folders and the run log; a preview shows the decisions in a list filtered by the tiles, with Save the list and
+  Sort these files, and Enter never starts moving after a preview) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
   (`AutoScaleMode.Dpi`), so pages are created in its constructor; auto-sized buttons must use `GrowAndShrink`.
 - `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
   (library, recent folders, sort options, near-duplicate and video defaults, window size). Loading never throws:
@@ -31,6 +32,8 @@ earliest). It does not recurse into subdirectories.
   plus date resolution and the per-run CSV log. `SortAsync` reports a `SortProgress` per file (stage, done/total,
   current file, last move and a copy of the counts) and can be cancelled between files: the file in hand is finished,
   moved files stay and are logged, and the summary has `Cancelled`. Cancelled before the first file: no log.
+  `OrganizeOptions.DryRun` (the "Preview only" button) makes the same decisions without moving, creating folders or
+  writing the log; `OrganizeSummary.Moves` lists every decision (file, destination, kind, reason), `MovesCsv` saves it.
   `RunAsync` is the same run with the old text messages (headless mode).
 - `MediaDirectory/ProgressEstimate.cs` — time left at the pace so far and durations in words.
 - `DuplicateFinder.cs` + `HashCache.cs` — exact duplicates by size then SHA-256, with a persistent hash cache

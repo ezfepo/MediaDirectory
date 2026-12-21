@@ -37,8 +37,11 @@ public class SortProgressTests
         Assert.Equal(["a-copy.jpg", "b.jpg", "c.jpg", null], sorting.Select(s => s.CurrentFile));
         Assert.All(sorting, s => Assert.Equal(3, s.Total));
         Assert.Null(sorting[0].LastMove);
-        Assert.Equal(new SortMove("a-copy.jpg", MediaOrganizer.DuplicatesFolder, SortDestination.Duplicates), sorting[1].LastMove);
-        Assert.Equal(new SortMove("c.jpg", "2021-06-06", SortDestination.DayFolder), sorting[3].LastMove);
+        Assert.Equal(new SortMove("a-copy.jpg", MediaOrganizer.DuplicatesFolder, SortDestination.Duplicates), sorting[1].LastMove! with { Reason = "" });
+        Assert.StartsWith("exact duplicate of", sorting[1].LastMove!.Reason);
+        Assert.Equal(new SortMove("c.jpg", "2021-06-06", SortDestination.DayFolder), sorting[3].LastMove! with { Reason = "" });
+        Assert.Equal(["a-copy.jpg", "b.jpg", "c.jpg"], summary.Moves.Select(m => m.FileName));
+        Assert.Empty(sorting[3].Counts.Moves);
         Assert.Equal((1, 2, 2), (sorting[3].Counts.Duplicates, sorting[3].Counts.Dated, sorting[3].Counts.DayFolders));
         Assert.Equal((3, 3, 2, false), (summary.Total, summary.Processed, summary.DayFolders, summary.Cancelled));
     }
@@ -145,4 +148,59 @@ public class SortProgressTests
     [InlineData(3900, "1 h 5 min")]
     public void Durations_are_short(double seconds, string expected) =>
         Assert.Equal(expected, ProgressEstimate.Duration(TimeSpan.FromSeconds(seconds)));
+
+    [Fact]
+    public async Task A_preview_decides_like_a_real_run_but_moves_and_writes_nothing()
+    {
+        using var temp = new TempFolder();
+        string library = temp.Combine("library");
+        string inbox = temp.Combine("library", "inbox");
+        temp.Write("library/2018-01-01/old.jpg", "the same picture");
+        temp.Write("library/inbox/a-copy.jpg", "the same picture");
+        temp.WriteJpeg("library/inbox/b.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "b");
+        temp.WriteJpeg("library/inbox/b-again.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "b");
+        temp.Write("library/inbox/Screenshot_20231130-221004.png", "not really a png");
+        temp.WriteJpeg("library/inbox/c.jpg", 4032, 3024, "Canon", "EOS", "2021:06:06 10:00:00", "c");
+        string[] before = [.. Directory.GetFileSystemEntries(inbox, "*", SearchOption.AllDirectories).Order()];
+        var options = new OrganizeOptions(inbox, library, DetectDuplicates: true, FlagSuspicious: true, UseClassifier: false, GroupByMonth: true);
+
+        OrganizeSummary preview = await MediaOrganizer.SortAsync(options with { DryRun = true }, null);
+
+        Assert.Equal(before, Directory.GetFileSystemEntries(inbox, "*", SearchOption.AllDirectories).Order());
+        Assert.Equal((2, 2, 1, 2), (preview.Duplicates, preview.Dated, preview.Review, preview.DayFolders));
+
+        OrganizeSummary real = await MediaOrganizer.SortAsync(options, null);
+
+        Assert.Equal(real.Moves.Select(m => (m.FileName, m.Destination, m.Kind)), preview.Moves.Select(m => (m.FileName, m.Destination, m.Kind)));
+        Assert.Contains(preview.Moves, m => m.Destination == Path.Combine("2020-05", "2020-05-05"));
+        Assert.True(File.Exists(Path.Combine(inbox, "2021-06", "2021-06-06", "c.jpg")));
+    }
+
+    [Fact]
+    public async Task A_preview_still_sees_names_already_taken_in_the_day_folder()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        dir.WriteJpeg("2020-05-05/a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "other");
+
+        OrganizeSummary preview = await MediaOrganizer.SortAsync(
+            new OrganizeOptions(dir.Path, null, false, true, false, DryRun: true), null);
+
+        Assert.Equal(SortDestination.LeftInPlace, Assert.Single(preview.Moves).Kind);
+        Assert.True(File.Exists(dir.Combine("a.jpg")));
+    }
+
+    [Fact]
+    public void Moves_are_written_as_csv_with_the_log_separators()
+    {
+        string csv = MediaOrganizer.MovesCsv(
+        [
+            new SortMove("a.jpg", "2020-05-05", SortDestination.DayFolder, "earliest date"),
+            new SortMove("b;c.jpg", "_review", SortDestination.Review, "no EXIF; \"low\" resolution"),
+        ]);
+
+        Assert.Equal(
+            ["file;destination;reason", "a.jpg;2020-05-05;earliest date", "\"b;c.jpg\";_review;\"no EXIF; \"\"low\"\" resolution\""],
+            csv.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+    }
 }

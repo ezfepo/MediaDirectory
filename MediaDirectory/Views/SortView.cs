@@ -47,11 +47,33 @@ internal sealed class SortView : UserControl
     };
     private readonly LinkLabel _openLog = new() { Text = "Open the run log", AutoSize = true, Visible = false };
     private readonly Label _notes = new() { AutoSize = true, Dock = DockStyle.Fill, Font = Theme.Small, ForeColor = Theme.Warning, Visible = false };
-    private readonly Tile _dayTile = new("Day folders", null);
-    private readonly Tile _duplicatesTile = new(MediaOrganizer.DuplicatesFolder, MediaOrganizer.DuplicatesFolder);
-    private readonly Tile _reviewTile = new(MediaOrganizer.ReviewFolder, MediaOrganizer.ReviewFolder);
-    private readonly Tile _classifiedTile = new(MediaOrganizer.ClassifiedFolder, MediaOrganizer.ClassifiedFolder);
+    private readonly Tile _dayTile = new("Day folders", null, SortDestination.DayFolder);
+    private readonly Tile _duplicatesTile = new(MediaOrganizer.DuplicatesFolder, MediaOrganizer.DuplicatesFolder, SortDestination.Duplicates);
+    private readonly Tile _reviewTile = new(MediaOrganizer.ReviewFolder, MediaOrganizer.ReviewFolder, SortDestination.Review);
+    private readonly Tile _classifiedTile = new(MediaOrganizer.ClassifiedFolder, MediaOrganizer.ClassifiedFolder, SortDestination.Classified);
     private readonly Card _recentCard = new();
+    private readonly Card _listCard = new();
+    private readonly Label _listTitle = new() { AutoSize = true, Font = Theme.Strong, Anchor = AnchorStyles.Left };
+    private readonly LinkLabel _showAll = new() { Text = "Show all", AutoSize = true, Anchor = AnchorStyles.Right };
+    private readonly DataGridView _list = new()
+    {
+        Dock = DockStyle.Top,
+        Height = 320,
+        ReadOnly = true,
+        AllowUserToAddRows = false,
+        AllowUserToDeleteRows = false,
+        AllowUserToResizeRows = false,
+        RowHeadersVisible = false,
+        SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+        BackgroundColor = Theme.Card,
+        BorderStyle = BorderStyle.None,
+        CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+        GridColor = Theme.Separator,
+        EnableHeadersVisualStyles = false,
+        ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
+        Margin = new Padding(0, 6, 0, 0),
+    };
     private readonly (Label File, Label Destination)[] _recent = new (Label, Label)[3];
     private readonly Queue<SortMove> _recentMoves = new();
 
@@ -67,11 +89,16 @@ internal sealed class SortView : UserControl
     private readonly Button _start = Theme.PrimaryButton("Sort files");
     private readonly Button _cancel = Theme.SecondaryButton("Cancel");
     private readonly Button _again = Theme.PrimaryButton("Sort another folder");
+    private readonly Button _previewButton = Theme.SecondaryButton("Preview only");
+    private readonly Button _back = Theme.SecondaryButton("Back");
+    private readonly Button _saveList = Theme.SecondaryButton("Save the list...");
+    private readonly Button _sortThese = Theme.PrimaryButton("Sort these files");
     private readonly FolderBrowserDialog _dialog = new();
 
     private CancellationTokenSource? _cancellation;
     private OrganizeOptions? _options;
     private Stopwatch? _sortingClock;
+    private OrganizeSummary? _preview;
 
     public SortView(AppSettings settings, Action save)
     {
@@ -100,16 +127,18 @@ internal sealed class SortView : UserControl
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         root.Controls.Add(Theme.Line(Theme.Border));
-        var footer = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
+        Button[] buttons = [_cancel, _back, _saveList, _previewButton, _sortThese, _again, _start];
+        var footer = new TableLayoutPanel { ColumnCount = buttons.Length + 1, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        _cancel.Anchor = AnchorStyles.Right;
         footer.Controls.Add(_status, 0, 0);
-        footer.Controls.Add(_cancel, 1, 0);
-        footer.Controls.Add(_again, 2, 0);
-        footer.Controls.Add(_start, 3, 0);
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            buttons[i].Anchor = AnchorStyles.Right;
+            buttons[i].Margin = new Padding(8, 3, 0, 3);
+            footer.Controls.Add(buttons[i], i + 1, 0);
+        }
+
         root.Controls.Add(footer);
         Controls.Add(root);
 
@@ -125,7 +154,12 @@ internal sealed class SortView : UserControl
         _classifier.CheckedChanged += (_, _) => Store(() => _settings.UseClassifier = _classifier.Checked);
         _byMonth.CheckedChanged += (_, _) => Store(() => _settings.GroupByMonth = _byMonth.Checked);
         _browse.Click += (_, _) => Browse();
-        _start.Click += async (_, _) => await RunAsync();
+        _start.Click += async (_, _) => await RunAsync(preview: false);
+        _previewButton.Click += async (_, _) => await RunAsync(preview: true);
+        _sortThese.Click += async (_, _) => await RunAsync(preview: false);
+        _back.Click += (_, _) => ShowSetup();
+        _saveList.Click += (_, _) => SaveList();
+        _showAll.LinkClicked += (_, _) => ShowList(null);
         _cancel.Click += (_, _) => Cancel();
         _again.Click += (_, _) => ShowSetup();
         _openLog.LinkClicked += (_, _) => OpenLog();
@@ -134,8 +168,11 @@ internal sealed class SortView : UserControl
 
     public bool IsBusy => _cancellation is not null;
 
-    /// <summary>The button Enter presses: start, or go back once a run is shown.</summary>
-    public Button RunButton => _setup.Visible ? _start : _again;
+    /// <summary>
+    /// The button Enter presses: start, or go back once a run is shown. None while running, nor after a preview, where
+    /// Enter must not start moving files.
+    /// </summary>
+    public Button? RunButton => IsBusy ? null : _setup.Visible ? _start : _again.Visible ? _again : null;
 
     /// <summary>Reloads the recent folders, which can be cleared from Settings.</summary>
     public void RefreshRecentFolders()
@@ -192,7 +229,18 @@ internal sealed class SortView : UserControl
             tiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
             all[i].Card.Margin = new Padding(i == 0 ? 0 : 6, 0, i == all.Length - 1 ? 0 : 6, 16);
             all[i].Card.Dock = DockStyle.Fill; // same height for all four
-            all[i].Open.LinkClicked += (_, e) => OpenFolder((string?)e.Link?.LinkData);
+            Tile tile = all[i];
+            tile.Open.LinkClicked += (_, e) =>
+            {
+                if (_preview is not null)
+                {
+                    ShowList(tile.Kind);
+                }
+                else
+                {
+                    OpenFolder((string?)e.Link?.LinkData);
+                }
+            };
             tiles.Controls.Add(all[i].Card, i, 0);
         }
 
@@ -215,6 +263,28 @@ internal sealed class SortView : UserControl
         }
 
         _run.Controls.Add(_recentCard);
+
+        var listHeading = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = Padding.Empty };
+        listHeading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        listHeading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        listHeading.Controls.Add(_listTitle, 0, 0);
+        listHeading.Controls.Add(_showAll, 1, 0);
+        _listCard.AddRow(listHeading);
+        _list.Columns.Add("file", "File");
+        _list.Columns.Add("destination", "Would go to");
+        _list.Columns.Add("reason", "Why");
+        _list.Columns[0].FillWeight = 35;
+        _list.Columns[1].FillWeight = 20;
+        _list.Columns[2].FillWeight = 45;
+        _list.ColumnHeadersDefaultCellStyle.Font = Theme.Strong;
+        _list.ColumnHeadersDefaultCellStyle.BackColor = Theme.Card;
+        _list.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Card;
+        _list.DefaultCellStyle.SelectionBackColor = Theme.NavSelected;
+        _list.DefaultCellStyle.SelectionForeColor = Theme.Text;
+        _list.Columns[0].DefaultCellStyle.Font = Theme.Mono;
+        _list.AccessibleName = "Where each file would go";
+        _listCard.AddRow(_list);
+        _run.Controls.Add(_listCard);
     }
 
     private static TableLayoutPanel Stack()
@@ -271,22 +341,36 @@ internal sealed class SortView : UserControl
         _intro.Text = "Moves every photo and video of a folder into a day folder, after taking out duplicates and doubtful files.";
         _setup.Visible = true;
         _run.Visible = false;
-        _start.Visible = true;
-        _cancel.Visible = _again.Visible = false;
+        _preview = null;
+        ShowButtons(_start, _previewButton);
         _status.Text = _settings.LastSortTime is DateTime when && _settings.LastSortSummary is { } summary
             ? $"Last run: {when:g}, {summary}"
             : "";
         UpdateAcceptButton();
     }
 
+    private void ShowButtons(params Button[] shown)
+    {
+        foreach (Button button in new[] { _cancel, _back, _saveList, _previewButton, _sortThese, _again, _start })
+        {
+            button.Visible = shown.Contains(button);
+        }
+    }
+
     private void ShowRunning(OrganizeOptions options)
     {
-        _intro.Text = $"Sorting {options.Directory}. The other sections can be used meanwhile.";
+        _intro.Text = options.DryRun
+            ? $"Previewing {options.Directory}. Nothing is moved."
+            : $"Sorting {options.Directory}. The other sections can be used meanwhile.";
         _setup.Visible = false;
         _run.Visible = true;
-        _start.Visible = _again.Visible = false;
-        _cancel.Visible = _cancel.Enabled = true;
-        _status.Text = "If you cancel, the files already moved stay where they went. Every move is in the run log.";
+        _listCard.Visible = false;
+        _preview = null;
+        ShowButtons(_cancel);
+        _cancel.Enabled = true;
+        _status.Text = options.DryRun
+            ? "A preview only reads the files."
+            : "If you cancel, the files already moved stay where they went. Every move is in the run log.";
         _progressTitle.Text = "Starting...";
         _timeLeft.Text = "";
         _current.Text = "";
@@ -305,6 +389,8 @@ internal sealed class SortView : UserControl
         foreach (Tile tile in new[] { _dayTile, _duplicatesTile, _reviewTile, _classifiedTile })
         {
             tile.SetFolder(options.Directory);
+            tile.Open.Text = "Open folder";
+            tile.Open.Visible = !options.DryRun;
         }
 
         UpdateAcceptButton();
@@ -362,12 +448,16 @@ internal sealed class SortView : UserControl
         List<string> notes = [];
         if (counts.LeftInPlace > 0)
         {
-            notes.Add($"{Plural(counts.LeftInPlace, "file")} left in place: a file with the same name is already in its day folder.");
+            notes.Add(_options is { DryRun: true }
+                ? $"{Plural(counts.LeftInPlace, "file")} would be left in place: a file with the same name is already in its day folder."
+                : $"{Plural(counts.LeftInPlace, "file")} left in place: a file with the same name is already in its day folder.");
         }
 
         if (counts.Failed > 0)
         {
-            notes.Add($"{Plural(counts.Failed, "file")} could not be handled; the run log says why.");
+            notes.Add(_options is { DryRun: true }
+                ? $"{Plural(counts.Failed, "file")} could not be read; the list says why."
+                : $"{Plural(counts.Failed, "file")} could not be handled; the run log says why.");
         }
 
         if (counts.ClassifierUnavailable)
@@ -410,9 +500,93 @@ internal sealed class SortView : UserControl
         ShowCounts(summary);
         _intro.Text = summary.Cancelled ? $"Stopped sorting {_options?.Directory}." : $"Sorted {_options?.Directory}.";
         _status.Text = "";
-        _cancel.Visible = false;
-        _again.Visible = true;
+        ShowButtons(_again);
         UpdateAcceptButton();
+    }
+
+    private void ShowPreview(OrganizeSummary summary, TimeSpan elapsed)
+    {
+        _preview = summary;
+        _bar.Indeterminate = false;
+        _bar.Maximum = Math.Max(1, summary.Total);
+        _bar.Value = summary.Processed;
+        _timeLeft.Text = "";
+        _progressTitle.Text = summary.Cancelled
+            ? $"Preview stopped after {summary.Processed} of {Plural(summary.Total, "file")}. Nothing was moved."
+            : summary.Total == 0
+                ? "No photos or videos in this folder"
+                : $"Preview of {Plural(summary.Total, "file")} in {ProgressEstimate.Duration(elapsed)}. Nothing was moved.";
+        _current.Font = Theme.Small;
+        _current.Text = "Sort these files to do it for real; the files are looked at again then.";
+        _openLog.Visible = false;
+        ShowCounts(summary);
+        foreach (Tile tile in new[] { _dayTile, _duplicatesTile, _reviewTile, _classifiedTile })
+        {
+            tile.Open.Text = "Show these";
+            tile.Open.Visible = true;
+        }
+
+        _recentCard.Visible = false;
+        _listCard.Visible = summary.Moves.Count > 0;
+        ShowList(null);
+        _intro.Text = $"Preview of {_options?.Directory}.";
+        _status.Text = "";
+        ShowButtons(_back, _saveList, _sortThese);
+        _sortThese.Enabled = summary.Total > 0;
+        UpdateAcceptButton();
+    }
+
+    /// <summary>Fills the list with the preview's decisions, all of them or those of one destination.</summary>
+    private void ShowList(SortDestination? kind)
+    {
+        if (_preview is null)
+        {
+            return;
+        }
+
+        List<SortMove> moves = [.. _preview.Moves.Where(m => kind is null || m.Kind == kind)];
+        _list.Rows.Clear();
+        _list.Rows.AddRange([.. moves.Select(m =>
+        {
+            var row = new DataGridViewRow();
+            row.CreateCells(_list, m.FileName, m.Destination, m.Reason);
+            return row;
+        })]);
+        _listTitle.Text = kind switch
+        {
+            null => $"Where each file would go ({moves.Count})",
+            SortDestination.DayFolder => $"Files that would go to day folders ({moves.Count})",
+            _ => $"Files that would go to {moves.FirstOrDefault()?.Destination ?? kind.ToString()} ({moves.Count})",
+        };
+        _showAll.Visible = kind is not null;
+    }
+
+    private void SaveList()
+    {
+        if (_preview is null)
+        {
+            return;
+        }
+
+        using var dialog = new SaveFileDialog
+        {
+            Filter = "CSV files (*.csv)|*.csv",
+            FileName = $"preview of {Path.GetFileName(Path.TrimEndingDirectorySeparator(_options?.Directory ?? "folder"))} {DateTime.Now:yyyy-MM-dd}.csv",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
+        {
+            return;
+        }
+
+        try
+        {
+            File.WriteAllText(dialog.FileName, MediaOrganizer.MovesCsv(_preview.Moves), new System.Text.UTF8Encoding(true));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void ShowError(Exception ex)
@@ -422,16 +596,16 @@ internal sealed class SortView : UserControl
         _progressTitle.Text = "Stopped by an error";
         _current.Font = Theme.Small;
         _current.Text = ex.Message;
-        _openLog.Visible = File.Exists(LogPath());
+        _openLog.Visible = _options is { DryRun: false } && File.Exists(LogPath());
         _status.Text = "";
-        _cancel.Visible = false;
-        _again.Visible = true;
+        ShowButtons(_again);
         UpdateAcceptButton();
     }
 
-    private async Task RunAsync()
+    /// <summary>Sorts or previews the folder in the box; after a preview, "Sort these files" sorts the same folder.</summary>
+    private async Task RunAsync(bool preview)
     {
-        string directory = _folder.Text.Trim();
+        string directory = _preview is not null && _options is not null ? _options.Directory : _folder.Text.Trim();
         IWin32Window? owner = FindForm();
         if (directory.Length == 0 || !Directory.Exists(directory))
         {
@@ -451,7 +625,7 @@ internal sealed class SortView : UserControl
         _save();
         RefreshRecentFolders();
 
-        _options = new OrganizeOptions(directory, library, _duplicates.Checked, _review.Checked, _classifier.Checked, _byMonth.Checked);
+        _options = new OrganizeOptions(directory, library, _duplicates.Checked, _review.Checked, _classifier.Checked, _byMonth.Checked, preview);
         var progress = new Progress<SortProgress>(ShowProgress);
         using var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;
@@ -462,6 +636,12 @@ internal sealed class SortView : UserControl
             OrganizeOptions options = _options;
             OrganizeSummary summary = await Task.Run(() => MediaOrganizer.SortAsync(options, progress, cancellation.Token));
             await Task.Yield(); // let the last progress report paint before the final counts
+            if (preview)
+            {
+                ShowPreview(summary, clock.Elapsed);
+                return;
+            }
+
             _settings.LastSortTime = DateTime.Now;
             _settings.LastSortSummary = ShortSummary(summary);
             _save();
@@ -488,7 +668,7 @@ internal sealed class SortView : UserControl
     {
         if (FindForm() is { } form && Visible)
         {
-            form.AcceptButton = IsBusy ? null : RunButton;
+            form.AcceptButton = RunButton;
         }
     }
 
@@ -555,9 +735,10 @@ internal sealed class SortView : UserControl
         private readonly Label _count = new() { AutoSize = true, Font = new Font("Segoe UI Semibold", 18f), ForeColor = Theme.Text, Margin = new Padding(0, 2, 0, 0) };
         private readonly Label _note = new() { AutoSize = true, Dock = DockStyle.Fill, Font = Theme.Small, ForeColor = Theme.Muted };
 
-        public Tile(string title, string? subfolder)
+        public Tile(string title, string? subfolder, SortDestination kind)
         {
             _subfolder = subfolder;
+            Kind = kind;
             Card = new Card { Padding = new Padding(16, 12, 16, 12) };
             Card.AddRow(new Label { Text = title, AutoSize = true, Font = Theme.Mono, ForeColor = Theme.Text });
             Card.AddRow(_count);
@@ -566,6 +747,8 @@ internal sealed class SortView : UserControl
         }
 
         public Card Card { get; }
+
+        public SortDestination Kind { get; }
 
         public LinkLabel Open { get; } = new() { Text = "Open folder", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
 

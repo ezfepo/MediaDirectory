@@ -10,7 +10,8 @@ internal sealed record OrganizeOptions(
     bool DetectDuplicates,
     bool FlagSuspicious,
     bool UseClassifier,
-    bool GroupByMonth = false);
+    bool GroupByMonth = false,
+    bool DryRun = false);
 
 internal sealed class OrganizeSummary
 {
@@ -32,7 +33,16 @@ internal sealed class OrganizeSummary
     /// <summary>Files that got a decision (moved, left in place or failed).</summary>
     public int Processed => Dated + Duplicates + Review + Classified + LeftInPlace + Failed;
 
-    public OrganizeSummary Copy() => (OrganizeSummary)MemberwiseClone();
+    /// <summary>Every decision, in order (in a preview, where each file would go).</summary>
+    public List<SortMove> Moves { get; private set; } = [];
+
+    /// <summary>The counts alone, for progress reports (the list of moves keeps growing on another thread).</summary>
+    public OrganizeSummary Copy()
+    {
+        var copy = (OrganizeSummary)MemberwiseClone();
+        copy.Moves = [];
+        return copy;
+    }
 }
 
 internal enum SortStage { Indexing, PreparingClassifier, Sorting }
@@ -40,7 +50,7 @@ internal enum SortStage { Indexing, PreparingClassifier, Sorting }
 /// <summary>Where one file went.</summary>
 internal enum SortDestination { DayFolder, Duplicates, Classified, Review, LeftInPlace, Failed }
 
-internal sealed record SortMove(string FileName, string Destination, SortDestination Kind);
+internal sealed record SortMove(string FileName, string Destination, SortDestination Kind, string Reason = "");
 
 /// <summary>
 /// One step of a run: <paramref name="Done"/> files of <paramref name="Total"/> have a decision, <paramref name="CurrentFile"/>
@@ -87,7 +97,8 @@ internal static partial class MediaOrganizer
         SortAsync(options, progress is null ? null : new MessageProgress(progress));
 
     /// <summary>
-    /// Sorts the folder. Cancelling stops before the next file: the file being handled is finished, the files already
+    /// Sorts the folder; with <see cref="OrganizeOptions.DryRun"/> it only decides: nothing is moved, no folder is created
+    /// and no log is written (the library hash cache is still saved). Cancelling stops before the next file: the file being handled is finished, the files already
     /// moved stay where they went (and are in the log), and the summary comes back with <see cref="OrganizeSummary.Cancelled"/>.
     /// </summary>
     public static async Task<OrganizeSummary> SortAsync(OrganizeOptions options, IProgress<SortProgress>? progress,
@@ -133,8 +144,10 @@ internal static partial class MediaOrganizer
 
         string logPath = Path.Combine(root, LogFileName);
         bool newLog = !File.Exists(logPath);
-        await using var log = new StreamWriter(logPath, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-        if (newLog)
+        await using StreamWriter? log = options.DryRun
+            ? null
+            : new StreamWriter(logPath, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        if (log is not null && newLog)
         {
             await log.WriteLineAsync("date;file;destination;reason");
         }
@@ -173,7 +186,13 @@ internal static partial class MediaOrganizer
                     summary.DayFolders = dayFolders.Count;
                 }
 
-                lastMove = new SortMove(fileName, destination, kind);
+                lastMove = new SortMove(fileName, destination, kind, reason);
+                summary.Moves.Add(lastMove);
+                if (log is null)
+                {
+                    continue;
+                }
+
                 await log.WriteLineAsync(string.Join(';',
                     Csv(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
                     Csv(fileName), Csv(destination), Csv(reason)));
@@ -229,7 +248,7 @@ internal static partial class MediaOrganizer
         // 1. Exact duplicates.
         if (duplicates?.FindDuplicate(filePath) is { } original)
         {
-            MoveToFolder(filePath, Path.Combine(root, DuplicatesFolder));
+            MoveToFolder(filePath, Path.Combine(root, DuplicatesFolder), options.DryRun);
             summary.Duplicates++;
             return (DuplicatesFolder, $"exact duplicate of {original}");
         }
@@ -254,8 +273,8 @@ internal static partial class MediaOrganizer
 
             if (classifiedReason is not null)
             {
-                string moved = MoveToFolder(filePath, Path.Combine(root, ClassifiedFolder));
-                duplicates?.Relocate(filePath, moved);
+                string moved = MoveToFolder(filePath, Path.Combine(root, ClassifiedFolder), options.DryRun);
+                Relocate(duplicates, filePath, moved, options.DryRun);
                 summary.Classified++;
                 return (ClassifiedFolder, classifiedReason);
             }
@@ -283,8 +302,8 @@ internal static partial class MediaOrganizer
 
             if (reasons.Count > 0)
             {
-                string moved = MoveToFolder(filePath, Path.Combine(root, ReviewFolder));
-                duplicates?.Relocate(filePath, moved);
+                string moved = MoveToFolder(filePath, Path.Combine(root, ReviewFolder), options.DryRun);
+                Relocate(duplicates, filePath, moved, options.DryRun);
                 summary.Review++;
                 return (ReviewFolder, string.Join(", ", reasons.Select(r => r.Text)));
             }
@@ -297,8 +316,6 @@ internal static partial class MediaOrganizer
             ? Path.Combine(date.ToString("yyyy-MM", CultureInfo.InvariantCulture), dayFolder)
             : dayFolder;
         string targetDirectory = Path.Combine(root, dateFolder);
-        System.IO.Directory.CreateDirectory(targetDirectory);
-
         string destinationPath = Path.Combine(targetDirectory, fileName);
         if (File.Exists(destinationPath))
         {
@@ -306,17 +323,24 @@ internal static partial class MediaOrganizer
             return (NotMoved, $"a file with that name already exists in {dateFolder}");
         }
 
-        File.Move(filePath, destinationPath);
-        duplicates?.Relocate(filePath, destinationPath);
+        if (!options.DryRun)
+        {
+            System.IO.Directory.CreateDirectory(targetDirectory);
+            File.Move(filePath, destinationPath);
+            duplicates?.Relocate(filePath, destinationPath);
+        }
+
         summary.Dated++;
         string reason = dateNote ?? "earliest date";
         return (dateFolder, classification is not null ? $"{reason}; {classification}" : reason);
     }
 
-    /// <summary>Moves a file into a folder, adding " (2)", " (3)"... instead of overwriting.</summary>
-    private static string MoveToFolder(string filePath, string folder)
+    /// <summary>
+    /// Moves a file into a folder, adding " (2)", " (3)"... instead of overwriting, and returns where it went. In a
+    /// preview (<paramref name="dryRun"/>) nothing is created or moved: only the path it would get comes back.
+    /// </summary>
+    private static string MoveToFolder(string filePath, string folder, bool dryRun = false)
     {
-        System.IO.Directory.CreateDirectory(folder);
         string name = Path.GetFileNameWithoutExtension(filePath);
         string extension = Path.GetExtension(filePath);
         string destination = Path.Combine(folder, Path.GetFileName(filePath));
@@ -326,8 +350,33 @@ internal static partial class MediaOrganizer
             destination = Path.Combine(folder, $"{name} ({n}){extension}");
         }
 
-        File.Move(filePath, destination);
+        if (!dryRun)
+        {
+            System.IO.Directory.CreateDirectory(folder);
+            File.Move(filePath, destination);
+        }
+
         return destination;
+    }
+
+    private static void Relocate(DuplicateFinder? duplicates, string from, string to, bool dryRun)
+    {
+        if (!dryRun)
+        {
+            duplicates?.Relocate(from, to);
+        }
+    }
+
+    /// <summary>The decisions of a run (usually a preview) as CSV, in the separators of the run log.</summary>
+    public static string MovesCsv(IEnumerable<SortMove> moves)
+    {
+        var text = new StringBuilder("file;destination;reason").AppendLine();
+        foreach (SortMove move in moves)
+        {
+            text.AppendLine(string.Join(';', Csv(move.FileName), Csv(move.Destination), Csv(move.Reason)));
+        }
+
+        return text.ToString();
     }
 
     // Earliest of file timestamps, EXIF date and WhatsApp-style filename date. Intentional: any single
