@@ -74,4 +74,25 @@ public sealed class OperationGateTests : IDisposable
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         return new StreamReader(stream).ReadToEnd();
     }
+    [Fact]
+    public void A_lock_file_that_cannot_be_opened_does_not_block_every_operation()
+    {
+        File.WriteAllText(LockPath, "");
+        File.SetAttributes(LockPath, FileAttributes.ReadOnly); // no access: not "another process"
+        try
+        {
+            var gate = new OperationGate(LockPath);
+            IDisposable? turn = gate.TryStart("A sort", "Sort new files");
+
+            Assert.NotNull(turn);
+            Assert.Null(gate.TryStart("A video scan", "Compress videos")); // still one at a time in this window
+            turn!.Dispose();
+            using IDisposable? next = gate.TryStart("A video scan", "Compress videos");
+            Assert.NotNull(next);
+        }
+        finally
+        {
+            File.SetAttributes(LockPath, FileAttributes.Normal);
+        }
+    }
 }

@@ -160,6 +160,19 @@ public class CompressionRunTests
     }
 
     [Fact]
+    public void A_record_left_in_the_list_is_named_in_the_result()
+    {
+        var result = new CompressionResult(1, [], [Failed("a.avi", CompressionRun.RecordLeftReason)], Cancelled: false);
+
+        Assert.Equal(
+        [
+            "1 video could not be done and stayed as they were; the Status column says why.",
+            "1 line of _compressed-originals.tsv could not be deleted: open the log and delete it by hand, or a later sort may take a copy of that video for a duplicate.",
+        ], result.Notes());
+        Assert.Single(result.Retryable);
+    }
+
+    [Fact]
     public void One_original_that_could_not_be_put_back_is_named_in_the_singular()
     {
         var result = new CompressionResult(1, [], [Failed("a.mp4", CompressionRun.OriginalMovedReason)], Cancelled: false);

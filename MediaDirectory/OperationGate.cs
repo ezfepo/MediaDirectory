@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace MediaDirectory;
 
@@ -13,9 +13,14 @@ internal sealed class OperationGate(string lockPath)
     private readonly Lock _lock = new();
     private Turn? _running;
 
-    /// <summary>The lock file of this user's operations; tests point it elsewhere.</summary>
+    /// <summary>
+    /// The lock file of this user's operations. Tests point it elsewhere, and the smoke test through the
+    /// MEDIADIRECTORY_LOCK variable, so they never wait for (or block) a window that is open.
+    /// </summary>
     internal static string DefaultLockPath { get; set; } =
-        System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaDirectory", "operation.lock");
+        Environment.GetEnvironmentVariable("MEDIADIRECTORY_LOCK") is { Length: > 0 } path
+            ? path
+            : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaDirectory", "operation.lock");
 
     /// <summary>What is running in this window ("A sort"), or null.</summary>
     public string? Running
@@ -46,8 +51,7 @@ internal sealed class OperationGate(string lockPath)
                 return null;
             }
 
-            FileStream? held = TryHold(activity, page);
-            if (held is null)
+            if (!TryHold(activity, page, out FileStream? held))
             {
                 string other = ReadOther() is { Length: > 0 } text ? text : "Another operation";
                 BusyMessage = $"{other} is running in another Media Directory window or a scheduled run. Wait for it to finish before starting something else.";
@@ -60,24 +64,43 @@ internal sealed class OperationGate(string lockPath)
         }
     }
 
-    /// <summary>Opens the lock file for this process alone (others may only read it) and writes what runs.</summary>
-    private FileStream? TryHold(string activity, string page)
+    /// <summary>
+    /// Opens the lock file for this process alone (others may only read it) and writes what runs. False only when another
+    /// process holds it. When the file cannot be used at all (no access, full disk), the operation still runs, guarded
+    /// in this window only: refusing every operation for good would be worse.
+    /// </summary>
+    private bool TryHold(string activity, string page, out FileStream? held)
     {
+        held = null;
         try
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(lockPath)!);
-            var stream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-            byte[] text = Encoding.UTF8.GetBytes($"{activity} ({page})");
-            stream.SetLength(0);
-            stream.Write(text);
-            stream.Flush();
-            return stream;
+            held = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
         }
-        catch (IOException)
+        catch (IOException ex) when (IsSharingViolation(ex))
         {
-            return null; // held by another process
+            return false;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+
+        try
+        {
+            held.SetLength(0);
+            held.Write(Encoding.UTF8.GetBytes($"{activity} ({page})"));
+            held.Flush();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Held all the same; only the text another process would show is missing.
+        }
+
+        return true;
     }
+
+    private static bool IsSharingViolation(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33; // sharing or lock violation
 
     private string ReadOther()
     {
@@ -104,7 +127,7 @@ internal sealed class OperationGate(string lockPath)
         }
     }
 
-    private sealed class Turn(OperationGate gate, string activity, string page, FileStream held) : IDisposable
+    private sealed class Turn(OperationGate gate, string activity, string page, FileStream? held) : IDisposable
     {
         private bool _ended;
 
@@ -119,7 +142,7 @@ internal sealed class OperationGate(string lockPath)
             }
 
             _ended = true;
-            held.Dispose();
+            held?.Dispose();
             gate.End(this);
         }
     }

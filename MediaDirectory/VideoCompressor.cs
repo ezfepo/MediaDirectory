@@ -372,7 +372,13 @@ internal static class VideoCompressor
             catch (Exception ex)
             {
                 PutBack(backup, source, ex); // when it cannot, the original is in the originals folder and its record stays true
-                ForgetCompressed(list, record);
+                if (!RecordRemover(list, record))
+                {
+                    throw new IOException(
+                        $"{RecordLeftMarker}: the line ending in {source} must be deleted from {list} by hand, or a later sort " +
+                        "may take a copy of this video for a duplicate", ex);
+                }
+
                 throw;
             }
 
@@ -399,24 +405,32 @@ internal static class VideoCompressor
 
     /// <summary>
     /// Takes the last copy of <paramref name="record"/> out of the compressed-originals list, after a compression that did
-    /// not happen; tried a few times while the list is locked. A record left behind is mostly harmless: the duplicate check
-    /// never matches a file against the record of its own path.
+    /// not happen; tried a few times while the list is locked. False when it is still there: the caller then says which
+    /// line to delete (the duplicate check never matches a file against the record of its own path, but a moved copy would).
     /// </summary>
-    internal static void ForgetCompressed(string list, string record)
+    internal static bool ForgetCompressed(string list, string record)
     {
         for (int attempt = 1; attempt <= 5; attempt++)
         {
             try
             {
                 RemoveRecord(list, record);
-                return;
+                return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 Thread.Sleep(200);
             }
         }
+
+        return false;
     }
+
+    /// <summary>Starts the message of a compression whose original is back but whose record could not be taken out.</summary>
+    internal const string RecordLeftMarker = "not compressed, but its record could not be taken out";
+
+    /// <summary><see cref="ForgetCompressed"/>, swapped by tests to fail.</summary>
+    internal static Func<string, string, bool> RecordRemover { get; set; } = ForgetCompressed;
 
     private static void RemoveRecord(string list, string record)
     {

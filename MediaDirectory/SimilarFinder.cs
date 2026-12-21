@@ -223,6 +223,7 @@ internal static class SimilarFinder
     private static StreamWriter OpenLog(string root)
     {
         string path = Path.Combine(root, LogFileName);
+        StreamWriter? writer = null;
         try
         {
             Directory.CreateDirectory(root);
@@ -230,7 +231,7 @@ internal static class SimilarFinder
             // Unbuffered: a row that fails is not kept in memory to be written later, after its file was moved back.
             var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 1);
             // A buffer far longer than any row: each row reaches the file in one write, never half of it.
-            var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew), bufferSize: 65536);
+            writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew), bufferSize: 65536);
             if (isNew)
             {
                 writer.WriteLine("kept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions;moved_to");
@@ -241,6 +242,11 @@ internal static class SimilarFinder
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            if (writer is not null)
+            {
+                DiscardLog(writer); // not left open until the garbage collector finds it
+            }
+
             throw new IOException($"Nothing was moved: {LogFileName} cannot be written (is it open in another program?).", ex);
         }
     }

@@ -91,6 +91,7 @@ public sealed class FakeFfmpeg : IDisposable
     {
         VideoCompressor.ProbeOutput = _probe;
         VideoCompressor.EncoderRun = _encoder;
+        VideoCompressor.RecordRemover = VideoCompressor.ForgetCompressed;
     }
 }
 
@@ -449,6 +450,23 @@ public class VideoCompressorCompressTests
         Assert.Equal("someone else's file", File.ReadAllText(dir.Combine("old", "clip.mp4")));
         Assert.False(File.Exists(dir.Combine("old", "clip.compressing.mp4")));
         Assert.Empty(File.ReadAllLines(dir.Combine(VideoCompressor.CompressedListFileName))); // not compressed, so not recorded
+    }
+
+    [Fact]
+    public async Task A_record_that_cannot_be_taken_out_is_reported_with_the_line_to_delete()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg();
+        string source = WriteOriginal(dir, "old/clip.avi");
+        fake.AfterEncode = _ => File.WriteAllText(dir.Combine("old", "clip.mp4"), "someone else's file");
+        VideoCompressor.RecordRemover = (_, _) => false; // the list stays open in Excel
+
+        IOException error = await Assert.ThrowsAsync<IOException>(() => Compress(Info(source, 5000), dir));
+
+        Assert.True(File.Exists(source)); // the original is back all the same
+        Assert.Contains($"the line ending in {source} must be deleted from", error.Message);
+        Assert.Equal(CompressionRun.RecordLeftReason, CompressionRun.Explain(error));
+        Assert.Single(File.ReadAllLines(dir.Combine(VideoCompressor.CompressedListFileName)));
     }
 
     [Fact]

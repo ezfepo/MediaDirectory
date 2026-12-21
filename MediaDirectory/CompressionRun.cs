@@ -60,6 +60,13 @@ internal sealed record CompressionResult(int Selected, IReadOnlyList<CompressedV
             lines.Add($"{Wording.Plural(Failures.Count - moved, "video")} could not be done and stayed as they were; the Status column says why.");
         }
 
+        int recordsLeft = Failures.Count(f => f.Reason == CompressionRun.RecordLeftReason);
+        if (recordsLeft > 0)
+        {
+            lines.Add($"{Wording.Plural(recordsLeft, "line")} of _compressed-originals.tsv could not be deleted: open the log and delete " +
+                $"{(recordsLeft == 1 ? "it" : "them")} by hand, or a later sort may take a copy of {(recordsLeft == 1 ? "that video" : "those videos")} for a duplicate.");
+        }
+
         if (moved > 0)
         {
             lines.Add($"{Wording.Plural(moved, "original")} could not be put back and {(moved == 1 ? "is" : "are")} only in {VideoCompressor.OriginalsFolder} now: move {(moved == 1 ? "it" : "them")} back by hand.");
@@ -150,10 +157,14 @@ internal static class CompressionRun
     /// <summary>The reason given when the original is in the originals folder and the new copy did not take its place.</summary>
     public const string OriginalMovedReason = "The original is now in _originals and the new copy could not take its place: move it back by hand";
 
+    /// <summary>The reason given when the video stayed as it was but its line in the compressed-originals list must be deleted.</summary>
+    public const string RecordLeftReason = "Not compressed; delete its line in _compressed-originals.tsv by hand (the log has it)";
+
     /// <summary>A reason a person can act on, from the exception <see cref="VideoCompressor.CompressAsync"/> threw.</summary>
     public static string Explain(Exception ex) => ex.Message switch
     {
         var m when m.Contains("could not be put back") => OriginalMovedReason,
+        var m when m.Contains(VideoCompressor.RecordLeftMarker) => RecordLeftReason,
         var m when m.Contains("not smaller") => "Already efficient: the new copy was not smaller",
         var m when m.Contains("does not match") => "The new copy lost length or sound, so it was discarded",
         var m when m.Contains("disk space") => "Not enough free disk space",

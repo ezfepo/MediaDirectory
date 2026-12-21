@@ -111,6 +111,22 @@ public class ProgramTests
     }
 
     [Fact]
+    public void A_busy_headless_run_keeps_the_progress_of_the_run_going_on_and_never_fails_on_it()
+    {
+        using var dir = new TempFolder();
+        string progress = dir.Write("_mediadirectory-progress.txt", "Processing 3 of 10: a.jpg");
+        using IDisposable? window = new OperationGate(OperationGate.DefaultLockPath).TryStart("A sort", "Sort new files");
+
+        Assert.Equal(3, RunProgram("--dir", dir.Path, "--no-classifier"));
+        Assert.StartsWith("Processing 3 of 10: a.jpg", File.ReadAllText(progress)); // added to, not written over
+
+        using (new FileStream(progress, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) // being written right now
+        {
+            Assert.Equal(3, RunProgram("--dir", dir.Path, "--no-classifier"));
+        }
+    }
+
+    [Fact]
     public void A_sort_that_fails_writes_the_error_and_returns_one()
     {
         using var dir = new TempFolder();

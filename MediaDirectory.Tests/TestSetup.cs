@@ -4,8 +4,25 @@ namespace MediaDirectory.Tests;
 
 internal static class TestSetup
 {
-    /// <summary>The tests take turns through their own lock file, never the one of a Media Directory window that is open.</summary>
+    private static readonly string Folder = Path.Combine(Path.GetTempPath(), $"md-tests-{Environment.ProcessId}");
+
+    /// <summary>
+    /// The tests take turns through their own lock file, never the one of a Media Directory window that is open; its
+    /// folder is deleted when the test run ends.
+    /// </summary>
     [ModuleInitializer]
-    internal static void UseATestLockFile() =>
-        OperationGate.DefaultLockPath = Path.Combine(Path.GetTempPath(), $"md-tests-{Environment.ProcessId}", "operation.lock");
+    internal static void UseATestLockFile()
+    {
+        OperationGate.DefaultLockPath = Path.Combine(Folder, "operation.lock");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try
+            {
+                Directory.Delete(Folder, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        };
+    }
 }

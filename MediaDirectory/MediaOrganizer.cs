@@ -160,6 +160,7 @@ internal static partial class MediaOrganizer
         }
 
         StreamWriter? log = null;
+        var created = new CreatedFolders();
         var dayFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         SortMove? lastMove = null;
         try
@@ -188,7 +189,7 @@ internal static partial class MediaOrganizer
                 string? movedTo;
                 try
                 {
-                    (destination, reason, movedTo) = await ProcessFileAsync(root, filePath, times[i], options, duplicates, classifier, summary);
+                    (destination, reason, movedTo) = await ProcessFileAsync(root, filePath, times[i], options, duplicates, classifier, summary, created);
                 }
                 catch (Exception ex)
                 {
@@ -228,9 +229,9 @@ internal static partial class MediaOrganizer
                             summary.DayFolders = dayFolders.Count;
                         }
 
-                        if (movedTo is not null && (kind != SortDestination.DayFolder || newDayFolder))
+                        if (movedTo is not null)
                         {
-                            RemoveIfEmpty(Path.GetDirectoryName(movedTo)!, root); // made for this file only
+                            created.RemoveIfEmpty(Path.GetDirectoryName(movedTo)!); // only folders this run made
                         }
                     }
 
@@ -323,26 +324,65 @@ internal static partial class MediaOrganizer
         }
     }
 
-    /// <summary>Deletes an empty folder and its empty parents up to (not including) <paramref name="root"/>.</summary>
-    private static void RemoveIfEmpty(string folder, string root)
+    /// <summary>
+    /// The folders a run created. When a move fails or is undone, the ones it left empty are removed again; a folder that
+    /// was there before the run is never touched, even when it is empty.
+    /// </summary>
+    private sealed class CreatedFolders
     {
-        string stop = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        for (string? current = folder;
-             current is not null && !string.Equals(Path.TrimEndingDirectorySeparator(current), stop, StringComparison.OrdinalIgnoreCase);
-             current = Path.GetDirectoryName(current))
+        private readonly HashSet<string> _created = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Create(string folder)
         {
-            try
+            List<string> missing = [];
+            for (string? current = Path.GetFullPath(folder);
+                 current is not null && !System.IO.Directory.Exists(current);
+                 current = Path.GetDirectoryName(current))
             {
-                if (System.IO.Directory.EnumerateFileSystemEntries(current).Any())
+                missing.Add(Path.TrimEndingDirectorySeparator(current));
+            }
+
+            System.IO.Directory.CreateDirectory(folder);
+            _created.UnionWith(missing);
+        }
+
+        /// <summary>Deletes <paramref name="folder"/> and its parents while they are empty and this run created them.</summary>
+        public void RemoveIfEmpty(string folder)
+        {
+            for (string? current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+                 current is not null && _created.Contains(current);
+                 current = Path.GetDirectoryName(current))
+            {
+                try
+                {
+                    if (System.IO.Directory.EnumerateFileSystemEntries(current).Any())
+                    {
+                        return;
+                    }
+
+                    System.IO.Directory.Delete(current); // not recursive: never anything with content
+                    _created.Remove(current);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     return;
                 }
-
-                System.IO.Directory.Delete(current);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        }
+
+        /// <summary>Moves a file into a folder (created if needed); if the move fails, a folder made for it goes again.</summary>
+        public void MoveInto(string filePath, string destination)
+        {
+            string folder = Path.GetDirectoryName(destination)!;
+            Create(folder);
+            try
             {
-                return;
+                File.Move(filePath, destination); // never overwrites
+            }
+            catch
+            {
+                RemoveIfEmpty(folder);
+                throw;
             }
         }
     }
@@ -434,7 +474,7 @@ internal static partial class MediaOrganizer
     /// <summary>Decides where one file goes and moves it there (unless previewing); MovedTo is where it now is, if it moved.</summary>
     private static async Task<(string Destination, string Reason, string? MovedTo)> ProcessFileAsync(
         string root, string filePath, FileTimes times, OrganizeOptions options,
-        DuplicateFinder? duplicates, ContentClassifier? classifier, OrganizeSummary summary)
+        DuplicateFinder? duplicates, ContentClassifier? classifier, OrganizeSummary summary, CreatedFolders created)
     {
         string fileName = Path.GetFileName(filePath);
         string extension = Path.GetExtension(fileName).ToLowerInvariant();
@@ -443,7 +483,7 @@ internal static partial class MediaOrganizer
         // 1. Exact duplicates.
         if (duplicates?.FindDuplicate(filePath) is { } original)
         {
-            string moved = MoveToFolder(filePath, Path.Combine(root, DuplicatesFolder), options.DryRun);
+            string moved = MoveToFolder(filePath, Path.Combine(root, DuplicatesFolder), options.DryRun, created);
             summary.Duplicates++;
             return (DuplicatesFolder, $"exact duplicate of {original}", options.DryRun ? null : moved);
         }
@@ -457,7 +497,7 @@ internal static partial class MediaOrganizer
             classification = await classifier.AnalyzeAsync(filePath);
             if (ClassifiedReason(classification, metadata) is { } classifiedReason)
             {
-                string moved = MoveToFolder(filePath, Path.Combine(root, ClassifiedFolder), options.DryRun);
+                string moved = MoveToFolder(filePath, Path.Combine(root, ClassifiedFolder), options.DryRun, created);
                 Relocate(duplicates, filePath, moved, options.DryRun);
                 summary.Classified++;
                 return (ClassifiedFolder, classifiedReason, options.DryRun ? null : moved);
@@ -472,7 +512,7 @@ internal static partial class MediaOrganizer
 
             if (reasons.Count > 0)
             {
-                string moved = MoveToFolder(filePath, Path.Combine(root, ReviewFolder), options.DryRun);
+                string moved = MoveToFolder(filePath, Path.Combine(root, ReviewFolder), options.DryRun, created);
                 Relocate(duplicates, filePath, moved, options.DryRun);
                 summary.Review++;
                 return (ReviewFolder, string.Join(", ", reasons.Select(r => r.Text)), options.DryRun ? null : moved);
@@ -495,8 +535,7 @@ internal static partial class MediaOrganizer
 
         if (!options.DryRun)
         {
-            System.IO.Directory.CreateDirectory(targetDirectory);
-            File.Move(filePath, destinationPath);
+            created.MoveInto(filePath, destinationPath);
             duplicates?.Relocate(filePath, destinationPath);
         }
 
@@ -509,7 +548,7 @@ internal static partial class MediaOrganizer
     /// Moves a file into a folder, adding " (2)", " (3)"... instead of overwriting, and returns where it went. In a
     /// preview (<paramref name="dryRun"/>) nothing is created or moved: only the path it would get comes back.
     /// </summary>
-    private static string MoveToFolder(string filePath, string folder, bool dryRun = false)
+    private static string MoveToFolder(string filePath, string folder, bool dryRun, CreatedFolders created)
     {
         string name = Path.GetFileNameWithoutExtension(filePath);
         string extension = Path.GetExtension(filePath);
@@ -522,8 +561,7 @@ internal static partial class MediaOrganizer
 
         if (!dryRun)
         {
-            System.IO.Directory.CreateDirectory(folder);
-            File.Move(filePath, destination);
+            created.MoveInto(filePath, destination);
         }
 
         return destination;

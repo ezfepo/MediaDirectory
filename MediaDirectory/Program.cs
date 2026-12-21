@@ -39,8 +39,17 @@ internal static class Program
         using IDisposable? turn = gate.TryStart(similar ? "A headless near-duplicate search" : "A headless sort", "a scheduled run");
         if (turn is null)
         {
-            File.WriteAllText(Path.Combine(directory, "_mediadirectory-progress.txt"),
-                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} BUSY: {gate.BusyMessage} Nothing was done.");
+            try
+            {
+                // Added, not written over: the progress file may be the one of the run that is going on.
+                File.AppendAllText(Path.Combine(directory, "_mediadirectory-progress.txt"),
+                    $"{Environment.NewLine}{DateTime.Now:yyyy-MM-dd HH:mm:ss} BUSY: {gate.BusyMessage} Nothing was done.{Environment.NewLine}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The exit code says it all the same.
+            }
+
             return 3;
         }
 

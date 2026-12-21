@@ -16,6 +16,8 @@ try {
     Set-Content (Join-Path $dir 'copy-b.jpg') 'same bytes'
     Set-Content (Join-Path $dir 'notes.txt') 'not media'
 
+    # Its own lock file: a Media Directory window busy with an operation must not make the smoke test wait or fail.
+    $env:MEDIADIRECTORY_LOCK = Join-Path $dir '_smoke-operation.lock'
     $run = Start-Process $exe.FullName -ArgumentList '--dir', "`"$dir`"", '--no-classifier' -Wait -PassThru
     if ($run.ExitCode -ne 0) { throw "The app exited with code $($run.ExitCode)" }
 

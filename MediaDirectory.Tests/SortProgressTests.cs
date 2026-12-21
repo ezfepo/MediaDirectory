@@ -441,4 +441,33 @@ public class SortProgressTests
         Assert.Equal("date;file;destination;reason", lines[0].TrimStart('\uFEFF'));
         Assert.Contains("a.jpg", lines[1]);
     }
+    [Fact]
+    public async Task A_folder_that_was_there_before_is_kept_when_a_file_is_put_back()
+    {
+        using var dir = new TempFolder();
+        string a = dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        Directory.CreateDirectory(dir.Combine("2020-05-05")); // made by the person, empty
+
+        await MediaOrganizer.SortAsync(Options(dir.Path), null,
+            openLog: _ => new StreamWriter(new FailingStream()) { AutoFlush = true });
+
+        Assert.True(File.Exists(a));
+        Assert.True(Directory.Exists(dir.Combine("2020-05-05")));
+    }
+
+    [Fact]
+    public async Task A_file_that_cannot_be_moved_leaves_no_empty_folder_behind()
+    {
+        using var dir = new TempFolder();
+        string a = dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        OrganizeSummary summary;
+        using (new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.Read)) // open in a viewer: readable, not movable
+        {
+            summary = await MediaOrganizer.SortAsync(new OrganizeOptions(dir.Path, null, false, false, false, GroupByMonth: true), null);
+        }
+
+        Assert.Equal(1, summary.Failed);
+        Assert.True(File.Exists(a));
+        Assert.False(Directory.Exists(dir.Combine("2020-05"))); // neither the day folder nor the month folder made for it
+    }
 }
