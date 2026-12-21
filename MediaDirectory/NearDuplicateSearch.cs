@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory;
+namespace MediaDirectory;
 
 /// <summary>Which files a near-duplicate search looks at.</summary>
 internal enum NearDuplicateMedia { Pictures, Videos, Both }

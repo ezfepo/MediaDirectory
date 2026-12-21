@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory;
+namespace MediaDirectory;
 
 /// <summary>
 /// Detects exact (byte-for-byte) duplicates of incoming files, both against an existing library

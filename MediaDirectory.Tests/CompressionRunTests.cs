@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory.Tests;
+namespace MediaDirectory.Tests;
 
 [Collection(FfmpegSeamCollection.Name)]
 public class CompressionRunTests
@@ -167,7 +167,7 @@ public class CompressionRunTests
         Assert.Equal(
         [
             "1 video could not be done and stayed as they were; the Status column says why.",
-            "1 line of _compressed-originals.tsv could not be deleted: open the log and delete it by hand, or a later sort may take a copy of that video for a duplicate.",
+            "1 line of _compressed-originals.tsv in the library could not be deleted: open that file and delete the line ending in a.avi, or a later sort may take a copy of that video for a duplicate.",
         ], result.Notes());
         Assert.Single(result.Retryable);
     }

@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 
 namespace MediaDirectory;
 
@@ -13,14 +13,31 @@ internal sealed class OperationGate(string lockPath)
     private readonly Lock _lock = new();
     private Turn? _running;
 
+    /// <summary>The name of the lock file, always: whatever folder is chosen, it can never be one of the person's files.</summary>
+    internal const string LockFileName = "operation.lock";
+
     /// <summary>
     /// The lock file of this user's operations. Tests point it elsewhere, and the smoke test through the
-    /// MEDIADIRECTORY_LOCK variable, so they never wait for (or block) a window that is open.
+    /// MEDIADIRECTORY_LOCK_DIR variable, so they never wait for (or block) a window that is open.
     /// </summary>
-    internal static string DefaultLockPath { get; set; } =
-        Environment.GetEnvironmentVariable("MEDIADIRECTORY_LOCK") is { Length: > 0 } path
-            ? path
-            : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaDirectory", "operation.lock");
+    internal static string DefaultLockPath { get; set; } = LockPathFor(Environment.GetEnvironmentVariable("MEDIADIRECTORY_LOCK_DIR"));
+
+    /// <summary>
+    /// The lock file in <paramref name="folder"/> when it is a full path (C:\..., \\server\...); otherwise the usual one in
+    /// %LocalAppData%\MediaDirectory. A relative folder would differ between a window and a scheduled run.
+    /// </summary>
+    internal static string LockPathFor(string? folder) =>
+        folder is { Length: > 0 } && System.IO.Path.IsPathFullyQualified(folder)
+            ? System.IO.Path.Combine(System.IO.Path.GetFullPath(folder), LockFileName)
+            : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaDirectory", LockFileName);
+
+    /// <summary>
+    /// Why other windows and scheduled runs cannot be kept out (the lock file cannot be used), or null. Set the first time.
+    /// </summary>
+    public string? LockProblem { get; private set; }
+
+    /// <summary>Raised once, when <see cref="LockProblem"/> is first set, so the window can say it.</summary>
+    public event EventHandler<string>? LockUnavailable;
 
     /// <summary>What is running in this window ("A sort"), or null.</summary>
     public string? Running
@@ -81,8 +98,15 @@ internal sealed class OperationGate(string lockPath)
         {
             return false;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            if (LockProblem is null)
+            {
+                LockProblem = $"The lock file {lockPath} cannot be used ({ex.Message}), so Media Directory cannot tell whether another " +
+                    "window or a scheduled run is working. Operations still run one at a time here; do not start them in another window meanwhile.";
+                LockUnavailable?.Invoke(this, LockProblem);
+            }
+
             return true;
         }
 

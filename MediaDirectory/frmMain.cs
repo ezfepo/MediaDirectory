@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory;
+namespace MediaDirectory;
 
 /// <summary>
 /// The main window: a side menu with the sections and, on the right, the section that is open. Sections keep running
@@ -53,6 +53,8 @@ internal sealed class frmMain : Form
         KeyPreview = true;
 
         var gate = new OperationGate(OperationGate.DefaultLockPath); // one operation at a time, here and in any other window
+        gate.LockUnavailable += (_, problem) =>
+            BeginInvoke(() => MessageBox.Show(this, problem, "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning));
         _sort = new SortView(settings, Save, gate);
         _near = new NearDuplicatesView(settings, Save, gate);
         _compress = new CompressView(settings, Save, gate);

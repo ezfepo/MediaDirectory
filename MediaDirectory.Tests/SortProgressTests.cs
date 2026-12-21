@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory.Tests;
+namespace MediaDirectory.Tests;
 
 public class SortProgressTests
 {
@@ -203,6 +203,7 @@ public class SortProgressTests
             ["file;destination;reason", "a.jpg;2020-05-05;earliest date", "\"b;c.jpg\";_review;\"no EXIF; \"\"low\"\" resolution\""],
             csv.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
     }
+
     [Fact]
     public async Task The_compressors_temporary_output_is_never_sorted()
     {
@@ -284,6 +285,7 @@ public class SortProgressTests
         Assert.Equal(page with { DryRun = true }, SortView.NextOptions(null, page, preview: true));
         Assert.Equal(page, SortView.NextOptions(null, page, preview: false));
     }
+
     [Fact]
     public async Task Cancelling_before_the_start_without_the_duplicate_check_moves_nothing_and_writes_no_log()
     {
@@ -342,6 +344,7 @@ public class SortProgressTests
         Assert.Equal((new DateTime(2021, 3, 3), (string?)null),
             MediaOrganizer.GetEarliestDate(@"C:\inbox", times, "scan.jpg", new DateTime(1980, 1, 1)));
     }
+
     [Fact]
     public async Task A_log_row_that_cannot_be_written_puts_its_file_back_and_stops_with_a_note()
     {
@@ -412,6 +415,7 @@ public class SortProgressTests
 
         Assert.False(opened);
     }
+
     [Fact]
     public async Task A_decision_whose_row_cannot_be_written_is_not_shown_either()
     {
@@ -441,6 +445,7 @@ public class SortProgressTests
         Assert.Equal("date;file;destination;reason", lines[0].TrimStart('\uFEFF'));
         Assert.Contains("a.jpg", lines[1]);
     }
+
     [Fact]
     public async Task A_folder_that_was_there_before_is_kept_when_a_file_is_put_back()
     {

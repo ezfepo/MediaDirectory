@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -404,7 +404,7 @@ internal static class VideoCompressor
     }
 
     /// <summary>
-    /// Takes the last copy of <paramref name="record"/> out of the compressed-originals list, after a compression that did
+    /// Takes <paramref name="record"/> (every copy of it) out of the compressed-originals list, after a compression that did
     /// not happen; tried a few times while the list is locked. False when it is still there: the caller then says which
     /// line to delete (the duplicate check never matches a file against the record of its own path, but a moved copy would).
     /// </summary>
@@ -439,14 +439,14 @@ internal static class VideoCompressor
             return;
         }
 
+        // Every identical line goes, also one left by an earlier attempt that could not take it out. At worst that drops a
+        // true record of the same original, which only means a duplicate is missed later, never a false one.
         List<string> lines = [.. File.ReadAllLines(list, Encoding.UTF8)];
-        int index = lines.FindLastIndex(l => l.TrimStart('\uFEFF') == record);
-        if (index < 0)
+        if (lines.RemoveAll(l => l.TrimStart('\uFEFF') == record) == 0)
         {
             return;
         }
 
-        lines.RemoveAt(index);
         string temporary = list + ".tmp";
         File.WriteAllLines(temporary, lines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         File.Move(temporary, list, overwrite: true);

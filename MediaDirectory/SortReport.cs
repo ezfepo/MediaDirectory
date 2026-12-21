@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory;
+namespace MediaDirectory;
 
 /// <summary>What the Sort page and the saved settings say about a run, in words.</summary>
 internal static class SortReport

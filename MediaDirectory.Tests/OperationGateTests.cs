@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory.Tests;
+namespace MediaDirectory.Tests;
 
 public sealed class OperationGateTests : IDisposable
 {
@@ -74,6 +74,7 @@ public sealed class OperationGateTests : IDisposable
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         return new StreamReader(stream).ReadToEnd();
     }
+
     [Fact]
     public void A_lock_file_that_cannot_be_opened_does_not_block_every_operation()
     {
@@ -94,5 +95,53 @@ public sealed class OperationGateTests : IDisposable
         {
             File.SetAttributes(LockPath, FileAttributes.Normal);
         }
+    }
+
+    [Fact]
+    public void A_lock_folder_must_be_a_full_path_and_the_file_is_always_operation_lock()
+    {
+        string usual = OperationGate.LockPathFor(null);
+
+        Assert.EndsWith(Path.Combine("MediaDirectory", "operation.lock"), usual);
+        Assert.Equal(@"D:\Locks\operation.lock", OperationGate.LockPathFor(@"D:\Locks"));
+        Assert.Equal(@"D:\Pictures\IMG_0001.jpg\operation.lock", OperationGate.LockPathFor(@"D:\Pictures\IMG_0001.jpg")); // never the photo itself
+        Assert.Equal(usual, OperationGate.LockPathFor("op.lock")); // relative: a window and a scheduled run would differ
+        Assert.Equal(usual, OperationGate.LockPathFor(@"Locks\here"));
+        Assert.Equal(usual, OperationGate.LockPathFor(@"\Locks")); // rooted but no drive
+        Assert.Equal(usual, OperationGate.LockPathFor(""));
+    }
+
+    [Fact]
+    public void A_lock_file_that_cannot_be_used_is_said_once()
+    {
+        File.WriteAllText(LockPath, "");
+        File.SetAttributes(LockPath, FileAttributes.ReadOnly);
+        try
+        {
+            var gate = new OperationGate(LockPath);
+            List<string> said = [];
+            gate.LockUnavailable += (_, problem) => said.Add(problem);
+
+            gate.TryStart("A sort", "Sort new files")!.Dispose();
+            gate.TryStart("A video scan", "Compress videos")!.Dispose();
+
+            string problem = Assert.Single(said);
+            Assert.Equal(problem, gate.LockProblem);
+            Assert.StartsWith($"The lock file {LockPath} cannot be used", problem);
+        }
+        finally
+        {
+            File.SetAttributes(LockPath, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public void A_usable_lock_file_reports_no_problem()
+    {
+        var gate = new OperationGate(LockPath);
+
+        gate.TryStart("A sort", "Sort new files")!.Dispose();
+
+        Assert.Null(gate.LockProblem);
     }
 }

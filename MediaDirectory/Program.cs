@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory;
+namespace MediaDirectory;
 
 internal static class Program
 {
@@ -39,23 +39,16 @@ internal static class Program
         using IDisposable? turn = gate.TryStart(similar ? "A headless near-duplicate search" : "A headless sort", "a scheduled run");
         if (turn is null)
         {
-            try
-            {
-                // Added, not written over: the progress file may be the one of the run that is going on.
-                File.AppendAllText(Path.Combine(directory, "_mediadirectory-progress.txt"),
-                    $"{Environment.NewLine}{DateTime.Now:yyyy-MM-dd HH:mm:ss} BUSY: {gate.BusyMessage} Nothing was done.{Environment.NewLine}");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // The exit code says it all the same.
-            }
-
+            // Added, not written over: the progress file may be the one of the run that is going on.
+            WriteProgress(Path.Combine(directory, "_mediadirectory-progress.txt"),
+                $"{Environment.NewLine}{DateTime.Now:yyyy-MM-dd HH:mm:ss} BUSY: {gate.BusyMessage} Nothing was done.{Environment.NewLine}", append: true);
             return 3;
         }
 
+        string lockNote = gate.LockProblem is null ? "" : $"Warning: {gate.LockProblem}";
         if (similar)
         {
-            return RunSimilar(directory, args.Contains("--move-similar"), args.Contains("--similar-videos"));
+            return RunSimilar(directory, args.Contains("--move-similar"), args.Contains("--similar-videos"), lockNote);
         }
 
         var options = new OrganizeOptions(
@@ -71,7 +64,7 @@ internal static class Program
         try
         {
             OrganizeSummary s = MediaOrganizer.RunAsync(options, progress).GetAwaiter().GetResult();
-            File.WriteAllText(progressPath, string.Join(Environment.NewLine,
+            WriteProgress(progressPath, string.Join(Environment.NewLine,
                 $"Finished {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"Library files indexed: {s.LibraryFiles}",
                 $"Duplicates: {s.Duplicates}",
@@ -82,12 +75,13 @@ internal static class Program
                 $"Errors: {s.Failed}",
                 s.ClassifierUnavailable ? "Classifier not available" : "",
                 s.CacheNotSaved is null ? "" : $"Hash cache not saved: {s.CacheNotSaved}",
-                s.LogFailed is null ? "" : $"Stopped: {s.LogFailed}"));
+                s.LogFailed is null ? "" : $"Stopped: {s.LogFailed}",
+                lockNote));
             return ExitCode(s);
         }
         catch (Exception ex)
         {
-            File.AppendAllText(progressPath, $"{Environment.NewLine}ERROR: {ex}");
+            WriteProgress(progressPath, $"{Environment.NewLine}ERROR: {ex}", append: true);
             return 1;
         }
     }
@@ -96,7 +90,7 @@ internal static class Program
     /// <c>MediaDirectory.exe --dir &lt;folder&gt; --similar [--move-similar] [--similar-videos]</c>: looks for lesser copies of the
     /// pictures under the folder; only moves them to <c>_similar</c> with <c>--move-similar</c> (otherwise a report is written).
     /// </summary>
-    private static int RunSimilar(string directory, bool move, bool videos)
+    private static int RunSimilar(string directory, bool move, bool videos, string lockNote)
     {
         string progressPath = Path.Combine(directory, "_mediadirectory-progress.txt");
         try
@@ -135,13 +129,42 @@ internal static class Program
                 lines.Add("Videos skipped: ffmpeg was not found.");
             }
 
-            File.WriteAllLines(progressPath, lines);
+            lines.Add(lockNote);
+            WriteProgress(progressPath, string.Join(Environment.NewLine, lines));
             return 0;
         }
         catch (Exception ex)
         {
-            File.AppendAllText(progressPath, $"{Environment.NewLine}ERROR: {ex}");
+            WriteProgress(progressPath, $"{Environment.NewLine}ERROR: {ex}", append: true);
             return 1;
+        }
+    }
+
+    /// <summary>
+    /// Writes (or adds to) the progress file, trying a few times while another run is writing it. The progress file is
+    /// only a report: when it cannot be written, the run's result and exit code stand.
+    /// </summary>
+    internal static void WriteProgress(string path, string text, bool append = false)
+    {
+        for (int attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                if (append)
+                {
+                    File.AppendAllText(path, text);
+                }
+                else
+                {
+                    File.WriteAllText(path, text);
+                }
+
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(100);
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory.Tests;
+namespace MediaDirectory.Tests;
 
 /// <summary>What the sort does with the classifier's findings, without the WinRT classifier itself.</summary>
 public class ClassifierRulesTests

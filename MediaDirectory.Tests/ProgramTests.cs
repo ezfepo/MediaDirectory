@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 
 namespace MediaDirectory.Tests;
 
@@ -87,6 +87,36 @@ public class ProgramTests
         Assert.True(File.Exists(dir.Combine("2019-03", "2019-03-04", "p.jpg")));
         Assert.Equal(0, Directory.Exists(dir.Combine(MediaOrganizer.ReviewFolder)) ? 1 : 0);
     }
+
+    [Fact]
+    public void A_progress_file_that_cannot_be_written_does_not_fail_a_finished_sort()
+    {
+        using var dir = new TempFolder();
+        string progress = dir.Write("_mediadirectory-progress.txt", "");
+        dir.WriteJpeg("p.jpg", 4032, 3024, "Canon", "EOS", "2019:03:04 10:00:00");
+        int code;
+        using (new FileStream(progress, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) // another run writing it
+        {
+            code = RunProgram("--dir", dir.Path, "--no-classifier", "--no-duplicates");
+        }
+
+        Assert.Equal(0, code);
+        Assert.True(File.Exists(dir.Combine("2019-03-04", "p.jpg")));
+    }
+
+    [Fact]
+    public void WriteProgress_waits_for_a_short_lock_and_adds_when_asked()
+    {
+        using var dir = new TempFolder();
+        string progress = dir.Write("_mediadirectory-progress.txt", "first");
+        var holder = new FileStream(progress, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        _ = Task.Delay(150).ContinueWith(_ => holder.Dispose());
+
+        Program.WriteProgress(progress, " second", append: true);
+
+        Assert.Equal("first second", File.ReadAllText(progress));
+    }
+
     [Fact]
     public void A_sort_stopped_by_its_log_does_not_report_success()
     {

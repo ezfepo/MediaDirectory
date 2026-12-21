@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 
 namespace MediaDirectory.Tests;
 
@@ -517,15 +517,30 @@ public class VideoCompressorCompressTests
     }
 
     [Fact]
-    public void ForgetCompressed_takes_out_only_the_last_copy_of_the_record()
+    public void ForgetCompressed_takes_out_every_copy_of_the_record_and_nothing_else()
     {
         using var dir = new TempFolder();
+        // The first line was left by an earlier attempt that could not take it out.
         string list = dir.Write(VideoCompressor.CompressedListFileName, "\uFEFF5000\tabc\tC:\\a.mp4\r\n7\tdef\tC:\\b.mp4\r\n5000\tabc\tC:\\a.mp4\r\n");
 
-        VideoCompressor.ForgetCompressed(list, "5000\tabc\tC:\\a.mp4");
-        VideoCompressor.ForgetCompressed(dir.Combine("missing.tsv"), "x"); // nothing to do, no error
+        Assert.True(VideoCompressor.ForgetCompressed(list, "5000\tabc\tC:\\a.mp4"));
+        Assert.True(VideoCompressor.ForgetCompressed(dir.Combine("missing.tsv"), "x")); // nothing to do, no error
 
-        Assert.Equal(["5000\tabc\tC:\\a.mp4", "7\tdef\tC:\\b.mp4"], File.ReadAllLines(list).Select(l => l.TrimStart('\uFEFF')));
+        Assert.Equal(["7\tdef\tC:\\b.mp4"], File.ReadAllLines(list).Select(l => l.TrimStart('\uFEFF')));
+    }
+
+    [Fact]
+    public void ForgetCompressed_gives_up_and_says_so_while_the_list_stays_locked()
+    {
+        using var dir = new TempFolder();
+        string list = dir.Write(VideoCompressor.CompressedListFileName, "5000\tabc\tC:\\a.mp4\r\n");
+
+        using (new FileStream(list, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) // open in Excel
+        {
+            Assert.False(VideoCompressor.ForgetCompressed(list, "5000\tabc\tC:\\a.mp4"));
+        }
+
+        Assert.Single(File.ReadAllLines(list));
     }
 
     [Fact]

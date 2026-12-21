@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory.Tests;
+namespace MediaDirectory.Tests;
 
 /// <summary>The words the pages show after a run, built outside the pages.</summary>
 public class ReportTextTests

@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 
 namespace MediaDirectory;
@@ -60,11 +60,12 @@ internal sealed record CompressionResult(int Selected, IReadOnlyList<CompressedV
             lines.Add($"{Wording.Plural(Failures.Count - moved, "video")} could not be done and stayed as they were; the Status column says why.");
         }
 
-        int recordsLeft = Failures.Count(f => f.Reason == CompressionRun.RecordLeftReason);
-        if (recordsLeft > 0)
+        List<string> recordsLeft = [.. Failures.Where(f => f.Reason == CompressionRun.RecordLeftReason).Select(f => f.Video.Path)];
+        if (recordsLeft.Count > 0)
         {
-            lines.Add($"{Wording.Plural(recordsLeft, "line")} of _compressed-originals.tsv could not be deleted: open the log and delete " +
-                $"{(recordsLeft == 1 ? "it" : "them")} by hand, or a later sort may take a copy of {(recordsLeft == 1 ? "that video" : "those videos")} for a duplicate.");
+            lines.Add($"{Wording.Plural(recordsLeft.Count, "line")} of {VideoCompressor.CompressedListFileName} in the library could not be deleted: " +
+                $"open that file and delete the {(recordsLeft.Count == 1 ? "line" : "lines")} ending in {string.Join(" and ", recordsLeft)}, " +
+                $"or a later sort may take a copy of {(recordsLeft.Count == 1 ? "that video" : "those videos")} for a duplicate.");
         }
 
         if (moved > 0)
@@ -158,7 +159,7 @@ internal static class CompressionRun
     public const string OriginalMovedReason = "The original is now in _originals and the new copy could not take its place: move it back by hand";
 
     /// <summary>The reason given when the video stayed as it was but its line in the compressed-originals list must be deleted.</summary>
-    public const string RecordLeftReason = "Not compressed; delete its line in _compressed-originals.tsv by hand (the log has it)";
+    public const string RecordLeftReason = "Not compressed; delete its line in _compressed-originals.tsv by hand";
 
     /// <summary>A reason a person can act on, from the exception <see cref="VideoCompressor.CompressAsync"/> threw.</summary>
     public static string Explain(Exception ex) => ex.Message switch

@@ -21,8 +21,9 @@ earliest). It does not recurse into subdirectories.
   close while one is busy. Only one operation runs at a time (`OperationGate`, shared by the pages: sort/preview,
   near-duplicate search/move, video scan/compression, ffmpeg install), also across processes through a lock file in
   `%LocalAppData%\MediaDirectory\operation.lock` held open while one runs: another window or a headless run (exit code 3)
-  is refused with a message. A lock file that cannot be used at all only drops the cross-process part. Tests point
-  `OperationGate.DefaultLockPath` to a temporary file (`TestSetup`), the smoke test through `MEDIADIRECTORY_LOCK`.
+  is refused with a message. A lock file that cannot be used at all only drops the cross-process part, and the window says so
+  once (`LockUnavailable`). Tests point `OperationGate.DefaultLockPath` to a temporary file (`TestSetup`); the smoke test sets
+  `MEDIADIRECTORY_LOCK_DIR` (a full folder path; the file is always `operation.lock`, so it can never be a photo) and puts it back.
   Every section is a `UserControl` in `Views/`; Enter presses each page's `RunButton`, which
   only ever starts a read-only step (sort excepted), never a move.
 - `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `ThinProgressBar`,

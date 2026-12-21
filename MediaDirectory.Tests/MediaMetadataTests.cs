@@ -1,4 +1,4 @@
-﻿namespace MediaDirectory.Tests;
+namespace MediaDirectory.Tests;
 
 public class MediaMetadataTests
 {
@@ -111,6 +111,7 @@ public class MediaMetadataTests
         Assert.Equal((0, 0), (metadata.Width, metadata.Height));
         Assert.Null(metadata.DateTaken);
     }
+
     [Fact]
     public void Dimensions_come_from_the_exif_sub_ifd_when_the_file_has_no_other_size()
     {
