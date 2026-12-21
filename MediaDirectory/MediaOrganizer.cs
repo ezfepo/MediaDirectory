@@ -14,7 +14,11 @@ internal sealed record OrganizeOptions(
 
 internal sealed class OrganizeSummary
 {
+    /// <summary>Supported files found directly in the folder.</summary>
+    public int Total { get; set; }
     public int Dated { get; set; }
+    /// <summary>Distinct day folders the dated files went to.</summary>
+    public int DayFolders { get; set; }
     public int Duplicates { get; set; }
     public int Review { get; set; }
     public int Classified { get; set; }
@@ -22,7 +26,27 @@ internal sealed class OrganizeSummary
     public int Failed { get; set; }
     public int LibraryFiles { get; set; }
     public bool ClassifierUnavailable { get; set; }
+    /// <summary>The run was cancelled; the files not reached yet are where they were.</summary>
+    public bool Cancelled { get; set; }
+
+    /// <summary>Files that got a decision (moved, left in place or failed).</summary>
+    public int Processed => Dated + Duplicates + Review + Classified + LeftInPlace + Failed;
+
+    public OrganizeSummary Copy() => (OrganizeSummary)MemberwiseClone();
 }
+
+internal enum SortStage { Indexing, PreparingClassifier, Sorting }
+
+/// <summary>Where one file went.</summary>
+internal enum SortDestination { DayFolder, Duplicates, Classified, Review, LeftInPlace, Failed }
+
+internal sealed record SortMove(string FileName, string Destination, SortDestination Kind);
+
+/// <summary>
+/// One step of a run: <paramref name="Done"/> files of <paramref name="Total"/> have a decision, <paramref name="CurrentFile"/>
+/// is being looked at (null on the last report), <paramref name="Counts"/> is a copy of the totals so far.
+/// </summary>
+internal sealed record SortProgress(SortStage Stage, int Done, int Total, string? CurrentFile, SortMove? LastMove, OrganizeSummary Counts);
 
 /// <summary>
 /// Non-UI pipeline. For every supported file directly inside the selected folder, in order:
@@ -38,6 +62,8 @@ internal static partial class MediaOrganizer
     public const string ReviewFolder = "_review";
     public const string ClassifiedFolder = "_memes_and_flyers";
     public const string LogFileName = "_mediadirectory-log.csv";
+    private const string NotMoved = "(not moved)";
+    private const string Error = "(error)";
 
     private static readonly string[] SupportedExtensions =
     [
@@ -56,28 +82,53 @@ internal static partial class MediaOrganizer
     public static bool IsSupported(string fileName) =>
         SupportedExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant());
 
-    public static async Task<OrganizeSummary> RunAsync(OrganizeOptions options, IProgress<string>? progress)
+    /// <summary>The same run as <see cref="SortAsync"/>, reporting plain messages (used by the headless mode).</summary>
+    public static Task<OrganizeSummary> RunAsync(OrganizeOptions options, IProgress<string>? progress) =>
+        SortAsync(options, progress is null ? null : new MessageProgress(progress));
+
+    /// <summary>
+    /// Sorts the folder. Cancelling stops before the next file: the file being handled is finished, the files already
+    /// moved stay where they went (and are in the log), and the summary comes back with <see cref="OrganizeSummary.Cancelled"/>.
+    /// </summary>
+    public static async Task<OrganizeSummary> SortAsync(OrganizeOptions options, IProgress<SortProgress>? progress,
+        CancellationToken token = default)
     {
         var summary = new OrganizeSummary();
         string root = Path.GetFullPath(options.Directory);
         string[] files = System.IO.Directory.GetFiles(root).Where(f => IsSupported(f)).ToArray();
+        summary.Total = files.Length;
 
         HashCache? cache = null;
         DuplicateFinder? duplicates = null;
         if (options.DetectDuplicates)
         {
-            progress?.Report("Indexing the library to find duplicates...");
+            progress?.Report(new SortProgress(SortStage.Indexing, 0, files.Length, null, null, summary.Copy()));
             cache = HashCache.Load(options.LibraryDirectory);
-            duplicates = DuplicateFinder.Create(options.LibraryDirectory, files, cache);
+            try
+            {
+                duplicates = DuplicateFinder.Create(options.LibraryDirectory, files, cache, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                summary.Cancelled = true;
+                return summary;
+            }
+
             summary.LibraryFiles = duplicates.LibraryFileCount;
         }
 
         ContentClassifier? classifier = null;
-        if (options.UseClassifier)
+        if (options.UseClassifier && !token.IsCancellationRequested)
         {
-            progress?.Report("Preparing the classifier (faces + text)...");
+            progress?.Report(new SortProgress(SortStage.PreparingClassifier, 0, files.Length, null, null, summary.Copy()));
             classifier = await ContentClassifier.TryCreateAsync();
             summary.ClassifierUnavailable = classifier is null;
+        }
+
+        if (token.IsCancellationRequested)
+        {
+            summary.Cancelled = true;
+            return summary; // nothing moved yet: no log
         }
 
         string logPath = Path.Combine(root, LogFileName);
@@ -88,13 +139,21 @@ internal static partial class MediaOrganizer
             await log.WriteLineAsync("date;file;destination;reason");
         }
 
+        var dayFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        SortMove? lastMove = null;
         try
         {
             for (int i = 0; i < files.Length; i++)
             {
+                if (token.IsCancellationRequested)
+                {
+                    summary.Cancelled = true;
+                    break;
+                }
+
                 string filePath = files[i];
                 string fileName = Path.GetFileName(filePath);
-                progress?.Report($"Processing {i + 1} of {files.Length}: {fileName}");
+                progress?.Report(new SortProgress(SortStage.Sorting, i, files.Length, fileName, lastMove, summary.Copy()));
 
                 string destination;
                 string reason;
@@ -105,9 +164,16 @@ internal static partial class MediaOrganizer
                 catch (Exception ex)
                 {
                     summary.Failed++;
-                    (destination, reason) = ("(error)", ex.Message);
+                    (destination, reason) = (Error, ex.Message);
                 }
 
+                SortDestination kind = KindOf(destination);
+                if (kind == SortDestination.DayFolder && dayFolders.Add(destination))
+                {
+                    summary.DayFolders = dayFolders.Count;
+                }
+
+                lastMove = new SortMove(fileName, destination, kind);
                 await log.WriteLineAsync(string.Join(';',
                     Csv(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
                     Csv(fileName), Csv(destination), Csv(reason)));
@@ -118,7 +184,38 @@ internal static partial class MediaOrganizer
             cache?.Save();
         }
 
+        progress?.Report(new SortProgress(SortStage.Sorting, summary.Processed, files.Length, null, lastMove, summary.Copy()));
         return summary;
+    }
+
+    private static SortDestination KindOf(string destination) => destination switch
+    {
+        DuplicatesFolder => SortDestination.Duplicates,
+        ClassifiedFolder => SortDestination.Classified,
+        ReviewFolder => SortDestination.Review,
+        NotMoved => SortDestination.LeftInPlace,
+        Error => SortDestination.Failed,
+        _ => SortDestination.DayFolder,
+    };
+
+    /// <summary>Turns the steps into the messages the headless mode writes.</summary>
+    private sealed class MessageProgress(IProgress<string> messages) : IProgress<SortProgress>
+    {
+        public void Report(SortProgress value)
+        {
+            string? message = value switch
+            {
+                { Stage: SortStage.Indexing } => "Indexing the library to find duplicates...",
+                { Stage: SortStage.PreparingClassifier } => "Preparing the classifier (faces + text)...",
+                { CurrentFile: { } file } => $"Processing {value.Done + 1} of {value.Total}: {file}",
+                _ => null,
+            };
+
+            if (message is not null)
+            {
+                messages.Report(message);
+            }
+        }
     }
 
     private static async Task<(string Destination, string Reason)> ProcessFileAsync(
@@ -206,7 +303,7 @@ internal static partial class MediaOrganizer
         if (File.Exists(destinationPath))
         {
             summary.LeftInPlace++;
-            return ("(not moved)", $"a file with that name already exists in {dateFolder}");
+            return (NotMoved, $"a file with that name already exists in {dateFolder}");
         }
 
         File.Move(filePath, destinationPath);

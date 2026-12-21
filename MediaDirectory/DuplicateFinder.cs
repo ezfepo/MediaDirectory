@@ -24,7 +24,8 @@ internal sealed class DuplicateFinder
 
     public int LibraryFileCount { get; private set; }
 
-    public static DuplicateFinder Create(string? libraryRoot, IEnumerable<string> batchFiles, HashCache cache)
+    public static DuplicateFinder Create(string? libraryRoot, IEnumerable<string> batchFiles, HashCache cache,
+        CancellationToken token = default)
     {
         var finder = new DuplicateFinder(cache);
 
@@ -45,6 +46,7 @@ internal sealed class DuplicateFinder
 
         foreach (FileInfo file in new DirectoryInfo(libraryRoot).EnumerateFiles("*", options))
         {
+            token.ThrowIfCancellationRequested();
             if (!MediaOrganizer.IsSupported(file.Name) ||
                 (file.Attributes & RecallOnDataAccess) != 0 || // cloud-only placeholder: hashing would download it
                 file.FullName.Contains(duplicatesSegment, StringComparison.OrdinalIgnoreCase) ||

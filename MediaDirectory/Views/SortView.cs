@@ -1,16 +1,27 @@
+using System.Diagnostics;
+
 namespace MediaDirectory;
 
-/// <summary>The "Sort new files" section: a folder, the cleanup steps and the button that runs the pipeline.</summary>
+/// <summary>
+/// The "Sort new files" section. First a folder and the cleanup steps; while sorting, the progress, where the files are
+/// going and the last few moves; at the end the same counts with links to the folders.
+/// </summary>
 internal sealed class SortView : UserControl
 {
+    private const string Product = "Media Directory";
+
     private readonly AppSettings _settings;
     private readonly Action _save;
+
+    // Choosing.
+    private readonly TableLayoutPanel _setup = Stack();
     private readonly ComboBox _folder = new()
     {
         Dock = DockStyle.Fill,
         Font = Theme.Body,
         AutoCompleteMode = AutoCompleteMode.SuggestAppend,
         AutoCompleteSource = AutoCompleteSource.FileSystemDirectories,
+        Anchor = AnchorStyles.Left | AnchorStyles.Right,
         Margin = new Padding(0, 2, 8, 0),
     };
     private readonly Button _browse = Theme.SecondaryButton("Browse...");
@@ -18,6 +29,33 @@ internal sealed class SortView : UserControl
     private readonly CheckBox _review = OptionCheck("Doubtful files");
     private readonly CheckBox _classifier = OptionCheck("Memes and flyers");
     private readonly CheckBox _byMonth = OptionCheck("Group by month");
+
+    // Sorting and done.
+    private readonly TableLayoutPanel _run = Stack();
+    private readonly Label _intro;
+    private readonly Label _progressTitle = new() { AutoSize = true, Font = Theme.Heading, ForeColor = Theme.Text, Anchor = AnchorStyles.Left };
+    private readonly Label _timeLeft = new() { AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, Anchor = AnchorStyles.Right };
+    private readonly ThinProgressBar _bar = new();
+    private readonly Label _current = new()
+    {
+        Dock = DockStyle.Fill,
+        AutoSize = false,
+        Height = 22,
+        AutoEllipsis = true,
+        Font = Theme.Mono,
+        ForeColor = Theme.Muted,
+    };
+    private readonly LinkLabel _openLog = new() { Text = "Open the run log", AutoSize = true, Visible = false };
+    private readonly Label _notes = new() { AutoSize = true, Dock = DockStyle.Fill, Font = Theme.Small, ForeColor = Theme.Warning, Visible = false };
+    private readonly Tile _dayTile = new("Day folders", null);
+    private readonly Tile _duplicatesTile = new(MediaOrganizer.DuplicatesFolder, MediaOrganizer.DuplicatesFolder);
+    private readonly Tile _reviewTile = new(MediaOrganizer.ReviewFolder, MediaOrganizer.ReviewFolder);
+    private readonly Tile _classifiedTile = new(MediaOrganizer.ClassifiedFolder, MediaOrganizer.ClassifiedFolder);
+    private readonly Card _recentCard = new();
+    private readonly (Label File, Label Destination)[] _recent = new (Label, Label)[3];
+    private readonly Queue<SortMove> _recentMoves = new();
+
+    // Footer.
     private readonly Label _status = new()
     {
         Dock = DockStyle.Fill,
@@ -26,8 +64,14 @@ internal sealed class SortView : UserControl
         ForeColor = Theme.Muted,
         Font = Theme.Small,
     };
-    private readonly Button _run = Theme.PrimaryButton("Sort files");
+    private readonly Button _start = Theme.PrimaryButton("Sort files");
+    private readonly Button _cancel = Theme.SecondaryButton("Cancel");
+    private readonly Button _again = Theme.PrimaryButton("Sort another folder");
     private readonly FolderBrowserDialog _dialog = new();
+
+    private CancellationTokenSource? _cancellation;
+    private OrganizeOptions? _options;
+    private Stopwatch? _sortingClock;
 
     public SortView(AppSettings settings, Action save)
     {
@@ -40,44 +84,32 @@ internal sealed class SortView : UserControl
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(36, 28, 36, 20) };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.Controls.Add(Theme.TitleLabel("Sort new files"));
-        Label intro = Theme.MutedLabel("Moves every photo and video of a folder into a day folder, after taking out duplicates and doubtful files.");
-        intro.Margin = new Padding(0, 0, 0, 18);
-        root.Controls.Add(intro);
+        _intro = Theme.MutedLabel("");
+        _intro.Margin = new Padding(0, 0, 0, 18);
+        root.Controls.Add(_intro);
 
-        var folderCard = new Card();
-        folderCard.AddRow(new Label { Text = "Folder to sort", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 6) });
-        var folderRow = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = Padding.Empty };
-        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        folderRow.Controls.Add(_folder, 0, 0);
-        folderRow.Controls.Add(_browse, 1, 0);
-        folderCard.AddRow(folderRow);
-        folderCard.AddRow(Theme.MutedLabel("Only the files directly inside the folder are sorted; its subfolders are left alone.", Theme.Small));
-        root.Controls.Add(folderCard);
-
-        var options = new Card { Padding = new Padding(18, 8, 18, 8) };
-        options.AddRow(OptionRow(_duplicates, "Against the library and each other", MediaOrganizer.DuplicatesFolder));
-        options.AddRow(Theme.Line(Theme.Separator));
-        options.AddRow(OptionRow(_review, "Screenshots, stickers, no EXIF and low resolution", MediaOrganizer.ReviewFolder));
-        options.AddRow(Theme.Line(Theme.Separator));
-        options.AddRow(OptionRow(_classifier, "Faces and text, checked on this computer", MediaOrganizer.ClassifiedFolder));
-        options.AddRow(Theme.Line(Theme.Separator));
-        options.AddRow(OptionRow(_byMonth, @"yyyy-MM\yyyy-MM-dd instead of yyyy-MM-dd", null));
-        root.Controls.Add(options);
-
-        root.Controls.Add(new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty });
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        BuildSetup();
+        BuildRun();
+        var body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
+        _setup.Dock = _run.Dock = DockStyle.Top;
+        body.Controls.Add(_run);
+        body.Controls.Add(_setup);
+        root.Controls.Add(body);
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         root.Controls.Add(Theme.Line(Theme.Border));
-        var footer = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
+        var footer = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _cancel.Anchor = AnchorStyles.Right;
         footer.Controls.Add(_status, 0, 0);
-        footer.Controls.Add(_run, 1, 0);
+        footer.Controls.Add(_cancel, 1, 0);
+        footer.Controls.Add(_again, 2, 0);
+        footer.Controls.Add(_start, 3, 0);
         root.Controls.Add(footer);
         Controls.Add(root);
 
@@ -87,19 +119,23 @@ internal sealed class SortView : UserControl
         _byMonth.Checked = settings.GroupByMonth;
         RefreshRecentFolders();
         _folder.Text = settings.RecentFolders.FirstOrDefault() ?? "";
-        ShowLastRun();
 
         _duplicates.CheckedChanged += (_, _) => Store(() => _settings.DetectDuplicates = _duplicates.Checked);
         _review.CheckedChanged += (_, _) => Store(() => _settings.FlagSuspicious = _review.Checked);
         _classifier.CheckedChanged += (_, _) => Store(() => _settings.UseClassifier = _classifier.Checked);
         _byMonth.CheckedChanged += (_, _) => Store(() => _settings.GroupByMonth = _byMonth.Checked);
         _browse.Click += (_, _) => Browse();
-        _run.Click += async (_, _) => await RunAsync();
+        _start.Click += async (_, _) => await RunAsync();
+        _cancel.Click += (_, _) => Cancel();
+        _again.Click += (_, _) => ShowSetup();
+        _openLog.LinkClicked += (_, _) => OpenLog();
+        ShowSetup();
     }
 
-    public bool IsBusy { get; private set; }
+    public bool IsBusy => _cancellation is not null;
 
-    public Button RunButton => _run;
+    /// <summary>The button Enter presses: start, or go back once a run is shown.</summary>
+    public Button RunButton => _setup.Visible ? _start : _again;
 
     /// <summary>Reloads the recent folders, which can be cleared from Settings.</summary>
     public void RefreshRecentFolders()
@@ -108,6 +144,84 @@ internal sealed class SortView : UserControl
         _folder.Items.Clear();
         _folder.Items.AddRange([.. _settings.RecentFolders]);
         _folder.Text = text;
+    }
+
+    private void BuildSetup()
+    {
+        var folderCard = new Card();
+        folderCard.AddRow(new Label { Text = "Folder to sort", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 6) });
+        var folderRow = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = Padding.Empty };
+        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        folderRow.Controls.Add(_folder, 0, 0);
+        folderRow.Controls.Add(_browse, 1, 0);
+        folderCard.AddRow(folderRow);
+        folderCard.AddRow(Theme.MutedLabel("Only the files directly inside the folder are sorted; its subfolders are left alone.", Theme.Small));
+        _setup.Controls.Add(folderCard);
+
+        var options = new Card { Padding = new Padding(18, 8, 18, 8) };
+        options.AddRow(OptionRow(_duplicates, "Against the library and each other", MediaOrganizer.DuplicatesFolder));
+        options.AddRow(Theme.Line(Theme.Separator));
+        options.AddRow(OptionRow(_review, "Screenshots, stickers, no EXIF and low resolution", MediaOrganizer.ReviewFolder));
+        options.AddRow(Theme.Line(Theme.Separator));
+        options.AddRow(OptionRow(_classifier, "Faces and text, checked on this computer", MediaOrganizer.ClassifiedFolder));
+        options.AddRow(Theme.Line(Theme.Separator));
+        options.AddRow(OptionRow(_byMonth, @"yyyy-MM\yyyy-MM-dd instead of yyyy-MM-dd", null));
+        _setup.Controls.Add(options);
+    }
+
+    private void BuildRun()
+    {
+        var progress = new Card();
+        var heading = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = Padding.Empty };
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        heading.Controls.Add(_progressTitle, 0, 0);
+        heading.Controls.Add(_timeLeft, 1, 0);
+        progress.AddRow(heading);
+        progress.AddRow(_bar);
+        progress.AddRow(_current);
+        progress.AddRow(_openLog);
+        _bar.AccessibleName = "Sorting progress";
+        _run.Controls.Add(progress);
+
+        var tiles = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty };
+        Tile[] all = [_dayTile, _duplicatesTile, _reviewTile, _classifiedTile];
+        for (int i = 0; i < all.Length; i++)
+        {
+            tiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            all[i].Card.Margin = new Padding(i == 0 ? 0 : 6, 0, i == all.Length - 1 ? 0 : 6, 16);
+            all[i].Card.Dock = DockStyle.Fill; // same height for all four
+            all[i].Open.LinkClicked += (_, e) => OpenFolder((string?)e.Link?.LinkData);
+            tiles.Controls.Add(all[i].Card, i, 0);
+        }
+
+        _run.Controls.Add(tiles);
+        _notes.Margin = new Padding(2, 0, 0, 12);
+        _run.Controls.Add(_notes);
+
+        _recentCard.AddRow(new Label { Text = "Just now", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
+        for (int i = 0; i < _recent.Length; i++)
+        {
+            var row = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            var file = new Label { AutoSize = false, Height = 22, Dock = DockStyle.Fill, AutoEllipsis = true, Font = Theme.Mono, TextAlign = ContentAlignment.MiddleLeft };
+            var destination = new Label { AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, Anchor = AnchorStyles.Right };
+            row.Controls.Add(file, 0, 0);
+            row.Controls.Add(destination, 1, 0);
+            _recentCard.AddRow(row);
+            _recent[i] = (file, destination);
+        }
+
+        _run.Controls.Add(_recentCard);
+    }
+
+    private static TableLayoutPanel Stack()
+    {
+        var stack = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Margin = Padding.Empty };
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        return stack;
     }
 
     private static CheckBox OptionCheck(string text) =>
@@ -152,10 +266,168 @@ internal sealed class SortView : UserControl
         }
     }
 
-    private void ShowLastRun() =>
+    private void ShowSetup()
+    {
+        _intro.Text = "Moves every photo and video of a folder into a day folder, after taking out duplicates and doubtful files.";
+        _setup.Visible = true;
+        _run.Visible = false;
+        _start.Visible = true;
+        _cancel.Visible = _again.Visible = false;
         _status.Text = _settings.LastSortTime is DateTime when && _settings.LastSortSummary is { } summary
             ? $"Last run: {when:g}, {summary}"
             : "";
+        UpdateAcceptButton();
+    }
+
+    private void ShowRunning(OrganizeOptions options)
+    {
+        _intro.Text = $"Sorting {options.Directory}. The other sections can be used meanwhile.";
+        _setup.Visible = false;
+        _run.Visible = true;
+        _start.Visible = _again.Visible = false;
+        _cancel.Visible = _cancel.Enabled = true;
+        _status.Text = "If you cancel, the files already moved stay where they went. Every move is in the run log.";
+        _progressTitle.Text = "Starting...";
+        _timeLeft.Text = "";
+        _current.Text = "";
+        _current.Font = Theme.Mono;
+        _openLog.Visible = false;
+        _notes.Visible = false;
+        _bar.Indeterminate = true;
+        _recentMoves.Clear();
+        ShowRecent();
+        _sortingClock = null;
+
+        _dayTile.Show(0, "in day folders", enabled: true);
+        _duplicatesTile.Show(0, "exact copies", options.DetectDuplicates);
+        _reviewTile.Show(0, "doubtful, to check later", options.FlagSuspicious);
+        _classifiedTile.Show(0, "text without faces", options.UseClassifier);
+        foreach (Tile tile in new[] { _dayTile, _duplicatesTile, _reviewTile, _classifiedTile })
+        {
+            tile.SetFolder(options.Directory);
+        }
+
+        UpdateAcceptButton();
+    }
+
+    private void ShowProgress(SortProgress p)
+    {
+        switch (p.Stage)
+        {
+            case SortStage.Indexing:
+                _progressTitle.Text = "Indexing the library to find duplicates...";
+                _bar.Indeterminate = true;
+                break;
+            case SortStage.PreparingClassifier:
+                _progressTitle.Text = "Preparing the classifier (faces and text)...";
+                _bar.Indeterminate = true;
+                break;
+            default:
+                _sortingClock ??= Stopwatch.StartNew();
+                _bar.Indeterminate = false;
+                _bar.Maximum = Math.Max(1, p.Total);
+                _bar.Value = p.Done;
+                if (p.CurrentFile is not null)
+                {
+                    _progressTitle.Text = $"Reading {p.Done + 1} of {p.Total} files";
+                    _current.Text = p.CurrentFile;
+                    _timeLeft.Text = ProgressEstimate.Remaining(p.Done, p.Total, _sortingClock.Elapsed) is { } left
+                        ? ProgressEstimate.DescribeRemaining(left)
+                        : "";
+                }
+
+                break;
+        }
+
+        ShowCounts(p.Counts);
+        if (p.LastMove is { } move && !_recentMoves.Contains(move))
+        {
+            _recentMoves.Enqueue(move);
+            while (_recentMoves.Count > _recent.Length)
+            {
+                _recentMoves.Dequeue();
+            }
+
+            ShowRecent();
+        }
+    }
+
+    private void ShowCounts(OrganizeSummary counts)
+    {
+        _dayTile.Show(counts.Dated, counts.DayFolders == 1 ? "in 1 day folder" : $"in {counts.DayFolders} day folders", enabled: true);
+        _duplicatesTile.Show(counts.Duplicates, null, _options?.DetectDuplicates ?? true);
+        _reviewTile.Show(counts.Review, null, _options?.FlagSuspicious ?? true);
+        _classifiedTile.Show(counts.Classified, null, _options?.UseClassifier ?? true);
+
+        List<string> notes = [];
+        if (counts.LeftInPlace > 0)
+        {
+            notes.Add($"{Plural(counts.LeftInPlace, "file")} left in place: a file with the same name is already in its day folder.");
+        }
+
+        if (counts.Failed > 0)
+        {
+            notes.Add($"{Plural(counts.Failed, "file")} could not be handled; the run log says why.");
+        }
+
+        if (counts.ClassifierUnavailable)
+        {
+            notes.Add("The memes and flyers check is not available on this Windows install, so it was skipped.");
+        }
+
+        _notes.Text = string.Join(Environment.NewLine, notes);
+        _notes.Visible = notes.Count > 0;
+    }
+
+    private void ShowRecent()
+    {
+        SortMove[] moves = [.. _recentMoves.Reverse()];
+        for (int i = 0; i < _recent.Length; i++)
+        {
+            _recent[i].File.Text = i < moves.Length ? moves[i].FileName : "";
+            _recent[i].Destination.Text = i < moves.Length ? moves[i].Destination : "";
+        }
+
+        _recentCard.Visible = moves.Length > 0;
+    }
+
+    private void ShowFinished(OrganizeSummary summary, TimeSpan elapsed)
+    {
+        _bar.Indeterminate = false;
+        _bar.Maximum = Math.Max(1, summary.Total);
+        _bar.Value = summary.Processed;
+        _timeLeft.Text = "";
+        _progressTitle.Text = summary.Cancelled
+            ? $"Cancelled after {summary.Processed} of {Plural(summary.Total, "file")}"
+            : summary.Total == 0
+                ? "No photos or videos in this folder"
+                : $"Done: {Plural(summary.Total, "file")} in {ProgressEstimate.Duration(elapsed)}";
+        _current.Font = Theme.Small;
+        _current.Text = summary.Cancelled && summary.Total > summary.Processed
+            ? $"{Plural(summary.Total - summary.Processed, "file")} not reached: still in the folder."
+            : summary.LibraryFiles > 0 ? $"Compared with {Plural(summary.LibraryFiles, "library file")}." : "";
+        _openLog.Visible = File.Exists(LogPath());
+        ShowCounts(summary);
+        _intro.Text = summary.Cancelled ? $"Stopped sorting {_options?.Directory}." : $"Sorted {_options?.Directory}.";
+        _status.Text = "";
+        _cancel.Visible = false;
+        _again.Visible = true;
+        UpdateAcceptButton();
+    }
+
+    private void ShowError(Exception ex)
+    {
+        _bar.Indeterminate = false;
+        _timeLeft.Text = "";
+        _progressTitle.Text = "Stopped by an error";
+        _current.Font = Theme.Small;
+        _current.Text = ex.Message;
+        _openLog.Visible = File.Exists(LogPath());
+        _status.Text = "";
+        _cancel.Visible = false;
+        _again.Visible = true;
+        UpdateAcceptButton();
+    }
 
     private async Task RunAsync()
     {
@@ -163,14 +435,14 @@ internal sealed class SortView : UserControl
         IWin32Window? owner = FindForm();
         if (directory.Length == 0 || !Directory.Exists(directory))
         {
-            MessageBox.Show(owner, "Please select a valid folder first.", "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(owner, "Please select a valid folder first.", Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
         string library = _settings.LibraryPath;
         if (_duplicates.Checked && library.Length > 0 && !Directory.Exists(library))
         {
-            MessageBox.Show(owner, $"The library folder {library} does not exist. Change it in Settings.", "Media Directory",
+            MessageBox.Show(owner, $"The library folder {library} does not exist. Change it in Settings.", Product,
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
@@ -179,36 +451,76 @@ internal sealed class SortView : UserControl
         _save();
         RefreshRecentFolders();
 
-        var options = new OrganizeOptions(directory, library, _duplicates.Checked, _review.Checked, _classifier.Checked, _byMonth.Checked);
-        var progress = new Progress<string>(message => _status.Text = message);
-        SetBusy(true);
+        _options = new OrganizeOptions(directory, library, _duplicates.Checked, _review.Checked, _classifier.Checked, _byMonth.Checked);
+        var progress = new Progress<SortProgress>(ShowProgress);
+        using var cancellation = new CancellationTokenSource();
+        _cancellation = cancellation;
+        ShowRunning(_options);
+        var clock = Stopwatch.StartNew();
         try
         {
-            OrganizeSummary summary = await Task.Run(() => MediaOrganizer.RunAsync(options, progress));
+            OrganizeOptions options = _options;
+            OrganizeSummary summary = await Task.Run(() => MediaOrganizer.SortAsync(options, progress, cancellation.Token));
+            await Task.Yield(); // let the last progress report paint before the final counts
             _settings.LastSortTime = DateTime.Now;
             _settings.LastSortSummary = ShortSummary(summary);
             _save();
-            ShowLastRun();
-            MessageBox.Show(owner, SummaryText(summary), "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            ShowFinished(summary, clock.Elapsed);
         }
         catch (Exception ex)
         {
-            _status.Text = "Stopped by an error.";
-            MessageBox.Show(owner, ex.Message, "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ShowError(ex);
         }
         finally
         {
-            SetBusy(false);
+            _cancellation = null;
         }
     }
 
-    private void SetBusy(bool busy)
+    private void Cancel()
     {
-        IsBusy = busy;
-        UseWaitCursor = busy;
-        _run.Enabled = _browse.Enabled = _folder.Enabled = !busy;
-        _duplicates.Enabled = _review.Enabled = _classifier.Enabled = _byMonth.Enabled = !busy;
+        _cancellation?.Cancel();
+        _cancel.Enabled = false;
+        _status.Text = "Stopping after the current file...";
     }
+
+    private void UpdateAcceptButton()
+    {
+        if (FindForm() is { } form && Visible)
+        {
+            form.AcceptButton = IsBusy ? null : RunButton;
+        }
+    }
+
+    private string LogPath() => Path.Combine(_options?.Directory ?? "", MediaOrganizer.LogFileName);
+
+    private void OpenLog() => OpenWithShell(LogPath());
+
+    private void OpenFolder(string? path)
+    {
+        if (path is not null && Directory.Exists(path))
+        {
+            OpenWithShell(path);
+        }
+        else
+        {
+            MessageBox.Show(FindForm(), "That folder does not exist yet: no file went there.", Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+
+    private void OpenWithShell(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    internal static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 
     internal static string ShortSummary(OrganizeSummary s)
     {
@@ -228,42 +540,46 @@ internal sealed class SortView : UserControl
             parts.Add($"{s.Failed} errors");
         }
 
+        if (s.Cancelled)
+        {
+            parts.Add("cancelled");
+        }
+
         return string.Join(", ", parts);
     }
 
-    internal static string SummaryText(OrganizeSummary s)
+    /// <summary>One destination: its folder name, how many files went there and a link to open it.</summary>
+    private sealed class Tile
     {
-        List<string> lines =
-        [
-            $"Moved to day folders: {s.Dated}",
-            $"Exact duplicates → {MediaOrganizer.DuplicatesFolder}: {s.Duplicates}",
-            $"Memes, flyers and screenshots → {MediaOrganizer.ClassifiedFolder}: {s.Classified}",
-            $"Doubtful → {MediaOrganizer.ReviewFolder}: {s.Review}",
-        ];
+        private readonly string? _subfolder;
+        private readonly Label _count = new() { AutoSize = true, Font = new Font("Segoe UI Semibold", 18f), ForeColor = Theme.Text, Margin = new Padding(0, 2, 0, 0) };
+        private readonly Label _note = new() { AutoSize = true, Dock = DockStyle.Fill, Font = Theme.Small, ForeColor = Theme.Muted };
 
-        if (s.LeftInPlace > 0)
+        public Tile(string title, string? subfolder)
         {
-            lines.Add($"Left in place (a file with that name already existed): {s.LeftInPlace}");
+            _subfolder = subfolder;
+            Card = new Card { Padding = new Padding(16, 12, 16, 12) };
+            Card.AddRow(new Label { Text = title, AutoSize = true, Font = Theme.Mono, ForeColor = Theme.Text });
+            Card.AddRow(_count);
+            Card.AddRow(_note);
+            Card.AddRow(Open);
         }
 
-        if (s.Failed > 0)
-        {
-            lines.Add($"Errors: {s.Failed}");
-        }
+        public Card Card { get; }
 
-        if (s.LibraryFiles > 0)
-        {
-            lines.Add($"Library files compared: {s.LibraryFiles}");
-        }
+        public LinkLabel Open { get; } = new() { Text = "Open folder", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
 
-        if (s.ClassifierUnavailable)
-        {
-            lines.Add("");
-            lines.Add("The content classifier is not available on this Windows install (face detection or OCR), so it was skipped.");
-        }
+        public void SetFolder(string root) =>
+            Open.Links[0].LinkData = _subfolder is null ? root : Path.Combine(root, _subfolder);
 
-        lines.Add("");
-        lines.Add($"Per-file details in {MediaOrganizer.LogFileName}.");
-        return string.Join(Environment.NewLine, lines);
+        public void Show(int count, string? note, bool enabled)
+        {
+            _count.Text = enabled ? count.ToString(System.Globalization.CultureInfo.CurrentCulture) : "Off";
+            _count.ForeColor = enabled ? Theme.Text : Theme.Muted;
+            if (note is not null)
+            {
+                _note.Text = enabled ? note : "not checked in this run";
+            }
+        }
     }
 }

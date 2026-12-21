@@ -20,14 +20,19 @@ earliest). It does not recurse into subdirectories.
   page per section (Ctrl+1..4), kept alive so a section keeps running while another is shown; the window does not
   close while one is busy. `frmSimilar` and `frmCompress` are shown inside it as pages (`TopLevel = false`) until
   their own phase of the UI revamp; their dialogs use `DialogOwner` (the main window).
-- `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `SortView`
-  (the sorting page) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
+- `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `ThinProgressBar`,
+  `SortView` (choose → sorting with progress, counts per destination and the last moves, Cancel → result with links to
+  the folders and the run log) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
   (`AutoScaleMode.Dpi`), so pages are created in its constructor; auto-sized buttons must use `GrowAndShrink`.
 - `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
   (library, recent folders, sort options, near-duplicate and video defaults, window size). Loading never throws:
   a broken file becomes `settings.json.bad`, values are clamped, and the old `library.txt` is read once.
 - `MediaDirectory/MediaOrganizer.cs` — the pipeline: duplicates → classifier → doubtful → date folder,
-  plus date resolution and the per-run CSV log.
+  plus date resolution and the per-run CSV log. `SortAsync` reports a `SortProgress` per file (stage, done/total,
+  current file, last move and a copy of the counts) and can be cancelled between files: the file in hand is finished,
+  moved files stay and are logged, and the summary has `Cancelled`. Cancelled before the first file: no log.
+  `RunAsync` is the same run with the old text messages (headless mode).
+- `MediaDirectory/ProgressEstimate.cs` — time left at the pace so far and durations in words.
 - `DuplicateFinder.cs` + `HashCache.cs` — exact duplicates by size then SHA-256, with a persistent hash cache
   stored as `_hash-cache.tsv` in the library root (re-read and merged on save).
 - `SuspicionRules.cs` — cheap heuristics that send files to `_review`. A WhatsApp name is neutral;

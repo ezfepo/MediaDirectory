@@ -158,14 +158,6 @@ public class SortSummaryTests
     }
 
     [Fact]
-    public void Full_summary_mentions_the_skipped_classifier_and_the_log()
-    {
-        string text = SortView.SummaryText(new OrganizeSummary { Dated = 3, LeftInPlace = 1, ClassifierUnavailable = true });
-
-        Assert.Contains("Moved to day folders: 3", text);
-        Assert.Contains("Left in place", text);
-        Assert.Contains("classifier is not available", text);
-        Assert.EndsWith(MediaOrganizer.LogFileName + ".", text);
-        Assert.DoesNotContain("Errors", text);
-    }
+    public void Short_summary_says_when_the_run_was_cancelled() =>
+        Assert.Equal("2 sorted, cancelled", SortView.ShortSummary(new OrganizeSummary { Dated = 2, Cancelled = true }));
 }
