@@ -144,4 +144,50 @@ public sealed class OperationGateTests : IDisposable
 
         Assert.Null(gate.LockProblem);
     }
+
+    [Fact]
+    public void A_long_file_with_the_locks_name_is_held_but_never_written_over()
+    {
+        string someoneElses = new('x', 600);
+        File.WriteAllText(LockPath, someoneElses);
+
+        using (IDisposable? turn = new OperationGate(LockPath).TryStart("A sort", "Sort new files"))
+        {
+            Assert.NotNull(turn);
+            Assert.Null(new OperationGate(LockPath).TryStart("A headless sort", "a scheduled run")); // still a lock
+        }
+
+        Assert.Equal(someoneElses, File.ReadAllText(LockPath));
+    }
+
+    [Fact]
+    public void The_lock_warning_comes_once_the_turn_is_taken_so_nothing_else_can_start_meanwhile()
+    {
+        File.WriteAllText(LockPath, "");
+        File.SetAttributes(LockPath, FileAttributes.ReadOnly);
+        try
+        {
+            var gate = new OperationGate(LockPath);
+            (string? running, IDisposable? other) seen = (null, null);
+            gate.LockUnavailable += (_, _) => seen = (gate.Running, gate.TryStart("A video scan", "Compress videos"));
+
+            using IDisposable? turn = gate.TryStart("A sort", "Sort new files");
+
+            Assert.NotNull(turn);
+            Assert.Equal(("A sort", (IDisposable?)null), seen);
+        }
+        finally
+        {
+            File.SetAttributes(LockPath, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public void Without_a_local_app_data_folder_the_lock_goes_to_the_temporary_folder_never_a_relative_path()
+    {
+        Assert.Equal(Path.GetTempPath(), OperationGate.UsualFolder(""));
+        Assert.Equal(Path.GetTempPath(), OperationGate.UsualFolder("relative"));
+        Assert.Equal(@"C:\Users\x\AppData\Local", OperationGate.UsualFolder(@"C:\Users\x\AppData\Local"));
+        Assert.True(Path.IsPathFullyQualified(OperationGate.LockPathFor(null)));
+    }
 }

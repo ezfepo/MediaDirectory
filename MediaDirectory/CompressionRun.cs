@@ -25,6 +25,9 @@ internal sealed record CompressProgress(
 
 internal sealed record CompressionResult(int Selected, IReadOnlyList<CompressedVideo> Done, IReadOnlyList<CompressFailure> Failures, bool Cancelled)
 {
+    /// <summary>The compressed-originals list of this run (in the library, or in the compressed folder without one).</summary>
+    public string? RecordList { get; init; }
+
     public long Saved => Done.Sum(d => d.Video.Size - d.NewSize);
 
     public bool AnyConverted => Done.Any(d => d.Video.State == VideoState.Convert) || Failures.Any(f => f.Video.State == VideoState.Convert);
@@ -63,7 +66,7 @@ internal sealed record CompressionResult(int Selected, IReadOnlyList<CompressedV
         List<string> recordsLeft = [.. Failures.Where(f => f.Reason == CompressionRun.RecordLeftReason).Select(f => f.Video.Path)];
         if (recordsLeft.Count > 0)
         {
-            lines.Add($"{Wording.Plural(recordsLeft.Count, "line")} of {VideoCompressor.CompressedListFileName} in the library could not be deleted: " +
+            lines.Add($"{Wording.Plural(recordsLeft.Count, "line")} of {RecordList ?? VideoCompressor.CompressedListFileName} could not be deleted: " +
                 $"open that file and delete the {(recordsLeft.Count == 1 ? "line" : "lines")} ending in {string.Join(" and ", recordsLeft)}, " +
                 $"or a later sort may take a copy of {(recordsLeft.Count == 1 ? "that video" : "those videos")} for a duplicate.");
         }
@@ -111,6 +114,7 @@ internal static class CompressionRun
         IProgress<CompressProgress>? progress, CancellationToken token)
     {
         string logPath = Path.Combine(root, LogFileName);
+        string recordList = Path.Combine(library, VideoCompressor.CompressedListFileName);
         List<CompressedVideo> done = [];
         List<CompressFailure> failures = [];
         double total = Math.Max(0.001, videos.Sum(v => v.Seconds));
@@ -149,10 +153,10 @@ internal static class CompressionRun
         }
         catch (OperationCanceledException)
         {
-            return new CompressionResult(videos.Count, done, failures, Cancelled: true);
+            return new CompressionResult(videos.Count, done, failures, Cancelled: true) { RecordList = recordList };
         }
 
-        return new CompressionResult(videos.Count, done, failures, Cancelled: false);
+        return new CompressionResult(videos.Count, done, failures, Cancelled: false) { RecordList = recordList };
     }
 
     /// <summary>The reason given when the original is in the originals folder and the new copy did not take its place.</summary>

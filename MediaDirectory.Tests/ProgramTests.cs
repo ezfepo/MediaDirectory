@@ -118,6 +118,36 @@ public class ProgramTests
     }
 
     [Fact]
+    public void A_headless_run_that_cannot_use_the_lock_says_so_in_its_summary_and_its_error()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("p.jpg", 4032, 3024, "Canon", "EOS", "2019:03:04 10:00:00");
+        string lockFile = OperationGate.DefaultLockPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(lockFile)!);
+        File.WriteAllText(lockFile, "");
+        File.SetAttributes(lockFile, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Equal(0, RunProgram("--dir", dir.Path, "--no-classifier", "--no-duplicates"));
+            Assert.Contains("Warning: The lock file", File.ReadAllText(dir.Combine("_mediadirectory-progress.txt")));
+
+            dir.WriteJpeg("q.jpg", 4032, 3024, "Canon", "EOS", "2019:03:05 10:00:00");
+            using (new FileStream(dir.Combine(MediaOrganizer.LogFileName), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.Equal(1, RunProgram("--dir", dir.Path, "--no-classifier", "--no-duplicates"));
+            }
+
+            string report = File.ReadAllText(dir.Combine("_mediadirectory-progress.txt"));
+            Assert.Contains("ERROR:", report);
+            Assert.Contains("Warning: The lock file", report[report.IndexOf("ERROR:", StringComparison.Ordinal)..]);
+        }
+        finally
+        {
+            File.SetAttributes(lockFile, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
     public void A_sort_stopped_by_its_log_does_not_report_success()
     {
         Assert.Equal(0, Program.ExitCode(new OrganizeSummary { Dated = 3 }));

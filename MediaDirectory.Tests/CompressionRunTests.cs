@@ -162,12 +162,15 @@ public class CompressionRunTests
     [Fact]
     public void A_record_left_in_the_list_is_named_in_the_result()
     {
-        var result = new CompressionResult(1, [], [Failed("a.avi", CompressionRun.RecordLeftReason)], Cancelled: false);
+        var result = new CompressionResult(1, [], [Failed("a.avi", CompressionRun.RecordLeftReason)], Cancelled: false)
+        {
+            RecordList = @"D:\Videos\_compressed-originals.tsv", // no library: the list is in the compressed folder
+        };
 
         Assert.Equal(
         [
             "1 video could not be done and stayed as they were; the Status column says why.",
-            "1 line of _compressed-originals.tsv in the library could not be deleted: open that file and delete the line ending in a.avi, or a later sort may take a copy of that video for a duplicate.",
+            @"1 line of D:\Videos\_compressed-originals.tsv could not be deleted: open that file and delete the line ending in a.avi, or a later sort may take a copy of that video for a duplicate.",
         ], result.Notes());
         Assert.Single(result.Retryable);
     }
@@ -239,4 +242,17 @@ public class CompressViewTests
     [InlineData(13_314_398_618, "12.4 GB")]
     public void SizeText_uses_megabytes_below_a_gigabyte(long bytes, string expected) =>
         Assert.Equal(expected, Wording.SizeText(bytes));
+
+    [Fact]
+    public async Task The_result_names_the_list_its_records_went_to()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg { OutputBytes = 700 };
+        string library = dir.Combine("library");
+        Directory.CreateDirectory(library);
+
+        CompressionResult result = await CompressionRun.RunAsync([], dir.Path, library, "libx265", fast: true, null, CancellationToken.None);
+
+        Assert.Equal(Path.Combine(library, VideoCompressor.CompressedListFileName), result.RecordList);
+    }
 }

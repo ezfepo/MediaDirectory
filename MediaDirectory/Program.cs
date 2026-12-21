@@ -81,7 +81,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            WriteProgress(progressPath, $"{Environment.NewLine}ERROR: {ex}", append: true);
+            WriteProgress(progressPath, $"{Environment.NewLine}ERROR: {ex}{Environment.NewLine}{lockNote}", append: true);
             return 1;
         }
     }
@@ -135,18 +135,18 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            WriteProgress(progressPath, $"{Environment.NewLine}ERROR: {ex}", append: true);
+            WriteProgress(progressPath, $"{Environment.NewLine}ERROR: {ex}{Environment.NewLine}{lockNote}", append: true);
             return 1;
         }
     }
 
     /// <summary>
-    /// Writes (or adds to) the progress file, trying a few times while another run is writing it. The progress file is
-    /// only a report: when it cannot be written, the run's result and exit code stand.
+    /// Writes (or adds to) the progress file, trying for about 3 seconds while another run is writing it. The progress file
+    /// is only a report: when it still cannot be written, the run's result and exit code stand.
     /// </summary>
     internal static void WriteProgress(string path, string text, bool append = false)
     {
-        for (int attempt = 1; attempt <= 5; attempt++)
+        for (int attempt = 1; attempt <= 30; attempt++)
         {
             try
             {
@@ -193,7 +193,7 @@ internal static class Program
             {
                 File.WriteAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {value}");
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Progress is best-effort.
             }

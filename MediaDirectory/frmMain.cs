@@ -53,8 +53,8 @@ internal sealed class frmMain : Form
         KeyPreview = true;
 
         var gate = new OperationGate(OperationGate.DefaultLockPath); // one operation at a time, here and in any other window
-        gate.LockUnavailable += (_, problem) =>
-            BeginInvoke(() => MessageBox.Show(this, problem, "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+        // Shown before the operation does anything (and before its own questions), while it holds its turn.
+        gate.LockUnavailable += (_, problem) => MessageBox.Show(this, problem, "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         _sort = new SortView(settings, Save, gate);
         _near = new NearDuplicatesView(settings, Save, gate);
         _compress = new CompressView(settings, Save, gate);

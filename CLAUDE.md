@@ -22,7 +22,8 @@ earliest). It does not recurse into subdirectories.
   near-duplicate search/move, video scan/compression, ffmpeg install), also across processes through a lock file in
   `%LocalAppData%\MediaDirectory\operation.lock` held open while one runs: another window or a headless run (exit code 3)
   is refused with a message. A lock file that cannot be used at all only drops the cross-process part, and the window says so
-  once (`LockUnavailable`). Tests point `OperationGate.DefaultLockPath` to a temporary file (`TestSetup`); the smoke test sets
+  once (`LockUnavailable`, raised after the turn is taken and before the operation does anything). A file with the lock's
+  name longer than our text is someone else's: it is held but never written over. Tests point `OperationGate.DefaultLockPath` to a temporary file (`TestSetup`); the smoke test sets
   `MEDIADIRECTORY_LOCK_DIR` (a full folder path; the file is always `operation.lock`, so it can never be a photo) and puts it back.
   Every section is a `UserControl` in `Views/`; Enter presses each page's `RunButton`, which
   only ever starts a read-only step (sort excepted), never a move.

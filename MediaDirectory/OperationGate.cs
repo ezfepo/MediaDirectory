@@ -29,14 +29,30 @@ internal sealed class OperationGate(string lockPath)
     internal static string LockPathFor(string? folder) =>
         folder is { Length: > 0 } && System.IO.Path.IsPathFullyQualified(folder)
             ? System.IO.Path.Combine(System.IO.Path.GetFullPath(folder), LockFileName)
-            : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaDirectory", LockFileName);
+            : System.IO.Path.Combine(UsualFolder(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), "MediaDirectory", LockFileName);
+
+    /// <summary>
+    /// %LocalAppData%, or the temporary folder when an account has none (a task running without its profile): never a
+    /// relative path, which would put the lock, and a MediaDirectory folder, wherever the process was started.
+    /// </summary>
+    internal static string UsualFolder(string localAppData) =>
+        System.IO.Path.IsPathFullyQualified(localAppData) ? localAppData : System.IO.Path.GetTempPath();
+
+    /// <summary>
+    /// Our text is short: a longer file with the lock's name is someone else's, and it is held without being written over.
+    /// </summary>
+    private const int MaxLockText = 512;
 
     /// <summary>
     /// Why other windows and scheduled runs cannot be kept out (the lock file cannot be used), or null. Set the first time.
     /// </summary>
     public string? LockProblem { get; private set; }
 
-    /// <summary>Raised once, when <see cref="LockProblem"/> is first set, so the window can say it.</summary>
+    /// <summary>
+    /// Raised once, when <see cref="LockProblem"/> is first set, so the window can say it. It comes from <see cref="TryStart"/>,
+    /// after the operation took its turn and before it does anything, so a message shown there cannot stack on the
+    /// operation's own dialogs, and nothing else can start meanwhile.
+    /// </summary>
     public event EventHandler<string>? LockUnavailable;
 
     /// <summary>What is running in this window ("A sort"), or null.</summary>
@@ -60,6 +76,8 @@ internal sealed class OperationGate(string lockPath)
     /// </summary>
     public IDisposable? TryStart(string activity, string page)
     {
+        string? announce;
+        Turn turn;
         lock (_lock)
         {
             if (_running is not null)
@@ -68,6 +86,7 @@ internal sealed class OperationGate(string lockPath)
                 return null;
             }
 
+            string? problemBefore = LockProblem;
             if (!TryHold(activity, page, out FileStream? held))
             {
                 string other = ReadOther() is { Length: > 0 } text ? text : "Another operation";
@@ -76,9 +95,17 @@ internal sealed class OperationGate(string lockPath)
             }
 
             BusyMessage = "";
-            _running = new Turn(this, activity, page, held);
-            return _running;
+            turn = new Turn(this, activity, page, held);
+            _running = turn;
+            announce = problemBefore is null ? LockProblem : null;
         }
+
+        if (announce is not null)
+        {
+            LockUnavailable?.Invoke(this, announce);
+        }
+
+        return turn;
     }
 
     /// <summary>
@@ -104,7 +131,6 @@ internal sealed class OperationGate(string lockPath)
             {
                 LockProblem = $"The lock file {lockPath} cannot be used ({ex.Message}), so Media Directory cannot tell whether another " +
                     "window or a scheduled run is working. Operations still run one at a time here; do not start them in another window meanwhile.";
-                LockUnavailable?.Invoke(this, LockProblem);
             }
 
             return true;
@@ -112,9 +138,12 @@ internal sealed class OperationGate(string lockPath)
 
         try
         {
-            held.SetLength(0);
-            held.Write(Encoding.UTF8.GetBytes($"{activity} ({page})"));
-            held.Flush();
+            if (held.Length <= MaxLockText)
+            {
+                held.SetLength(0);
+                held.Write(Encoding.UTF8.GetBytes($"{activity} ({page})"));
+                held.Flush();
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
