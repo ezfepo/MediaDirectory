@@ -38,6 +38,14 @@ public partial class frmMain : Form
         form.ShowDialog(this);
     }
 
+    private void btnSimilar_Click(object sender, EventArgs e)
+    {
+        string folder = Directory.Exists(txtLibrary.Text.Trim()) ? txtLibrary.Text.Trim() : txtDirectory.Text;
+        using var form = new frmSimilar(folder);
+        form.Icon = Icon;
+        form.ShowDialog(this);
+    }
+
     private async void btnProcess_Click(object sender, EventArgs e)
     {
         string directory = txtDirectory.Text;
@@ -84,7 +92,7 @@ public partial class frmMain : Form
     private void SetBusy(bool busy)
     {
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
-        btnProcess.Enabled = btnSelect.Enabled = btnLibrary.Enabled = btnCompress.Enabled = !busy;
+        btnProcess.Enabled = btnSelect.Enabled = btnLibrary.Enabled = btnCompress.Enabled = btnSimilar.Enabled = !busy;
         chkDuplicates.Enabled = chkReview.Enabled = chkClassifier.Enabled = chkGroupByMonth.Enabled = !busy;
     }
 

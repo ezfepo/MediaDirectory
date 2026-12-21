@@ -32,6 +32,11 @@ internal static class Program
             return 2;
         }
 
+        if (args.Contains("--similar"))
+        {
+            return RunSimilar(directory, args.Contains("--move-similar"), args.Contains("--similar-videos"));
+        }
+
         var options = new OrganizeOptions(
             directory,
             ValueOf(args, "--library"),
@@ -55,6 +60,59 @@ internal static class Program
                 $"Left in place: {s.LeftInPlace}",
                 $"Errors: {s.Failed}",
                 s.ClassifierUnavailable ? "Classifier not available" : ""));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            File.AppendAllText(progressPath, $"{Environment.NewLine}ERROR: {ex}");
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// <c>PictureDirectory.exe --dir &lt;folder&gt; --similar [--move-similar] [--similar-videos]</c>: looks for lesser copies of the
+    /// pictures under the folder; only moves them to <c>_similar</c> with <c>--move-similar</c> (otherwise a report is written).
+    /// </summary>
+    private static int RunSimilar(string directory, bool move, bool videos)
+    {
+        string progressPath = Path.Combine(directory, "_picturedirectory-progress.txt");
+        try
+        {
+            SimilarSummary s = SimilarFinder.Run(new SimilarOptions(directory, move), new FileProgress(progressPath));
+            if (!move && s.Matches.Count > 0)
+            {
+                SimilarFinder.WriteReport(directory, s.Matches);
+            }
+
+            VideoSimilarSummary? v = null;
+            if (videos && VideoCompressor.IsToolAvailable())
+            {
+                v = VideoSimilarity.RunAsync(new VideoSimilarOptions(directory, move), new FileProgress(progressPath)).GetAwaiter().GetResult();
+                if (!move && v.Matches.Count > 0)
+                {
+                    VideoSimilarity.WriteReport(directory, v.Matches);
+                }
+            }
+
+            List<string> lines =
+            [
+                $"Finished {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
+                $"Pictures read: {s.ImagesScanned}",
+                $"Unreadable: {s.Unreadable}",
+                $"Lesser copies found: {s.Matches.Count}",
+                $"Moved: {s.Moved}",
+                $"Errors: {s.Failed}",
+            ];
+            if (v is not null)
+            {
+                lines.Add($"Videos read: {v.VideosScanned}; unreadable: {v.Unreadable}; lesser copies: {v.Matches.Count}; moved: {v.Moved}; errors: {v.Failed}");
+            }
+            else if (videos)
+            {
+                lines.Add("Videos skipped: ffmpeg was not found.");
+            }
+
+            File.WriteAllLines(progressPath, lines);
             return 0;
         }
         catch (Exception ex)
