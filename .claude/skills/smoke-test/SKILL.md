@@ -1,6 +1,6 @@
 ---
 name: smoke-test
-description: Build PictureDirectory and run it headless on throwaway files to check that sorting, duplicates and review rules still work. Use after changing the pipeline, the project file or a package.
+description: Build MediaDirectory and run it headless on throwaway files to check that sorting, duplicates and review rules still work. Use after changing the pipeline, the project file or a package.
 ---
 
 Run from the repository root:

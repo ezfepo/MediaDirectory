@@ -5,7 +5,7 @@
       "label": "build",
       "type": "process",
       "command": "dotnet",
-      "args": ["build", "PictureDirectory.slnx", "-nologo"],
+      "args": ["build", "MediaDirectory.slnx", "-nologo"],
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": "$msCompile"
     },
@@ -13,7 +13,7 @@
       "label": "run",
       "type": "process",
       "command": "dotnet",
-      "args": ["run", "--project", "PictureDirectory/PictureDirectory.csproj"],
+      "args": ["run", "--project", "MediaDirectory/MediaDirectory.csproj"],
       "problemMatcher": "$msCompile"
     },
     {

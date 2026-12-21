@@ -1,4 +1,4 @@
-# PictureDirectory
+# MediaDirectory
 
 A small Windows desktop utility that sorts a folder full of photos and videos into
 date-named subfolders — useful for cleaning up a camera roll or WhatsApp media dump
@@ -30,7 +30,7 @@ left in place instead).
 
 Three optional steps run before the date sort (all on by default, each with its own checkbox).
 Nothing is ever deleted: files are only moved into folders inside the selected folder, and every
-decision is appended to `_picturedirectory-log.csv` (file, destination, reason).
+decision is appended to `_mediadirectory-log.csv` (file, destination, reason).
 
 | Step | Destination | How |
 |------|-------------|-----|
@@ -57,7 +57,7 @@ files from iPhones.
 
 While compressing, the app asks Windows not to go to standby. At the end a result window lists the videos
 that were left as they were, why, and a button to retry them; every video is also logged to
-`_picturedirectory-compression.csv` in the scanned folder.
+`_mediadirectory-compression.csv` in the scanned folder.
 
 Each column has a filter box (text, or `> 100` / `< 5` for numbers); **Check all candidates** only checks
 the rows shown, and checked rows hidden by a filter are not compressed. Right-click a video to play it or
@@ -82,16 +82,16 @@ hardware encoder when available (`libx265` otherwise, much slower).
 ## Build & run
 
 ```sh
-dotnet build PictureDirectory.slnx
-dotnet run --project PictureDirectory/PictureDirectory.csproj
+dotnet build MediaDirectory.slnx
+dotnet run --project MediaDirectory/MediaDirectory.csproj
 ```
 
-Or open `PictureDirectory.slnx` in Visual Studio 2022+ and press F5.
+Or open `MediaDirectory.slnx` in Visual Studio 2022+ and press F5.
 
 To get a copy to run outside the source tree:
 
 ```sh
-dotnet publish PictureDirectory/PictureDirectory.csproj -c Release
+dotnet publish MediaDirectory/MediaDirectory.csproj -c Release
 ```
 
 The result is in `artifacts\release\` (64-bit; needs the .NET 10 Desktop Runtime).
@@ -110,14 +110,14 @@ Processing runs on a background thread, so the window stays responsive on large 
 ### Command line (no window)
 
 ```
-PictureDirectory.exe --dir C:\Photos\2025 --library C:\Photos --group-by-month [--no-duplicates] [--no-review] [--no-classifier]
+MediaDirectory.exe --dir C:\Photos\2025 --library C:\Photos --group-by-month [--no-duplicates] [--no-review] [--no-classifier]
 ```
 
-Progress (and the final summary) is written to `_picturedirectory-progress.txt` in the selected folder.
+Progress (and the final summary) is written to `_mediadirectory-progress.txt` in the selected folder.
 
 ## Notes
 
-- This is a personal utility, kept intentionally small. `dotnet test PictureDirectory.slnx` runs the unit and pipeline tests (also run by CI), and
+- This is a personal utility, kept intentionally small. `dotnet test MediaDirectory.slnx` runs the unit and pipeline tests (also run by CI), and
   `.claude/skills/smoke-test/smoke-test.ps1` runs a quick end-to-end check of the sorting on temporary files.
 - Files are **moved**, not copied. Consider backing up the folder first if you're trying
   it out on files you can't afford to lose.

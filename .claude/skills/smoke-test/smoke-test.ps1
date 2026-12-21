@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 $repo = Resolve-Path (Join-Path $PSScriptRoot '../../..')
 
-dotnet build (Join-Path $repo 'PictureDirectory.slnx') --nologo -v quiet
+dotnet build (Join-Path $repo 'MediaDirectory.slnx') --nologo -v quiet
 if ($LASTEXITCODE -ne 0) { exit 1 }
-$exe = Get-ChildItem (Join-Path $repo 'PictureDirectory/bin/Debug/net*-windows*/PictureDirectory.exe') |
+$exe = Get-ChildItem (Join-Path $repo 'MediaDirectory/bin/Debug/net*-windows*/MediaDirectory.exe') |
     Sort-Object LastWriteTime | Select-Object -Last 1
 
 $dir = Join-Path ([IO.Path]::GetTempPath()) "pd-smoke-$([guid]::NewGuid().ToString('N'))"
@@ -29,7 +29,7 @@ try {
     Assert-That 'Screenshot sent to _review' (Test-Path (Join-Path $dir '_review/Screenshot_1.png'))
     Assert-That 'One copy sent to _duplicates' (@(Get-ChildItem (Join-Path $dir '_duplicates') -Filter 'copy-*.jpg' -ErrorAction Ignore).Count -eq 1)
     Assert-That 'Unsupported file left in place' (Test-Path (Join-Path $dir 'notes.txt'))
-    Assert-That 'Log written' (Test-Path (Join-Path $dir '_picturedirectory-log.csv'))
+    Assert-That 'Log written' (Test-Path (Join-Path $dir '_mediadirectory-log.csv'))
 
     if ($failed) { Get-ChildItem $dir -Recurse -File | ForEach-Object FullName; exit 1 }
 }
