@@ -1,5 +1,5 @@
 {
-  "dotnet.defaultSolution": "PictureDirectory.slnx",
+  "dotnet.defaultSolution": "MediaDirectory.slnx",
   "files.exclude": {
     "**/bin": true,
     "**/obj": true

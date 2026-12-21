@@ -17,10 +17,10 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
-      - run: dotnet build PictureDirectory.slnx -c Release
+      - run: dotnet build MediaDirectory.slnx -c Release
       - name: Test with coverage
         run: >
-          dotnet test PictureDirectory.slnx -c Release --no-build
+          dotnet test MediaDirectory.slnx -c Release --no-build
           --settings coverage.runsettings
           --collect:"XPlat Code Coverage" --results-directory TestResults
       - name: Coverage summary

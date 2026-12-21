@@ -11,7 +11,7 @@
         <Configuration>
           <Format>cobertura</Format>
           <ExcludeByFile>**/frm*.cs,**/*.Designer.cs,**/GridFilterRow.cs,**/VideoMenu.cs,**/ContentClassifier.cs,**/FfmpegInstaller.cs</ExcludeByFile>
-          <Exclude>[PictureDirectory]System.Text.RegularExpressions.Generated.*,[PictureDirectory]*ApplicationConfiguration</Exclude>
+          <Exclude>[MediaDirectory]System.Text.RegularExpressions.Generated.*,[MediaDirectory]*ApplicationConfiguration</Exclude>
         </Configuration>
       </DataCollector>
     </DataCollectors>

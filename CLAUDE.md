@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-PictureDirectory is a small Windows desktop utility (WinForms, .NET 10) with a single
+MediaDirectory is a small Windows desktop utility (WinForms, .NET 10) with a single
 window: pick a folder, click Process, and every photo/video directly inside that folder
 gets moved into a `yyyy-MM-dd` subfolder based on the earliest date it can determine for
 that file (EXIF metadata, WhatsApp-style filename, or file timestamps — whichever is
@@ -12,12 +12,12 @@ earliest). It does not recurse into subdirectories.
 
 ## Structure
 
-- `PictureDirectory.slnx` — solution file (modern XML-based `.slnx` format, not `.sln`).
-- `PictureDirectory/PictureDirectory.csproj` — SDK-style project, `net10.0-windows`, WinForms.
-- `PictureDirectory/Program.cs` — entry point. With arguments (`--dir`, `--library`, `--group-by-month`,
-  `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_picturedirectory-progress.txt`.
-- `PictureDirectory/frmMain.cs` / `frmMain.Designer.cs` / `frmMain.resx` — the single form (UI only).
-- `PictureDirectory/MediaOrganizer.cs` — the pipeline: duplicates → classifier → doubtful → date folder,
+- `MediaDirectory.slnx` — solution file (modern XML-based `.slnx` format, not `.sln`).
+- `MediaDirectory/MediaDirectory.csproj` — SDK-style project, `net10.0-windows`, WinForms.
+- `MediaDirectory/Program.cs` — entry point. With arguments (`--dir`, `--library`, `--group-by-month`,
+  `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_mediadirectory-progress.txt`.
+- `MediaDirectory/frmMain.cs` / `frmMain.Designer.cs` / `frmMain.resx` — the single form (UI only).
+- `MediaDirectory/MediaOrganizer.cs` — the pipeline: duplicates → classifier → doubtful → date folder,
   plus date resolution and the per-run CSV log.
 - `DuplicateFinder.cs` + `HashCache.cs` — exact duplicates by size then SHA-256, with a persistent hash cache
   stored as `_hash-cache.tsv` in the library root (re-read and merged on save).
@@ -58,10 +58,10 @@ earliest). It does not recurse into subdirectories.
   (15/50/85% of the length), hashed like photos in 8 orientations (cache `_video-similarity-cache.tsv`). A lesser copy has about the same
   length (+-2 s or 5%), distance <= 8 on every frame and dimensions or size >= 20% smaller. Same `_similar` folder and log.
 - `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.
-- `PictureDirectory/app.ico` — application icon (also used as the .exe icon via
+- `MediaDirectory/app.ico` — application icon (also used as the .exe icon via
   `ApplicationIcon` in the csproj).
 
-- `PictureDirectory.Tests/` — xUnit tests (`net10.0-windows10.0.19041.0`) for the pipeline, duplicates, hash cache,
+- `MediaDirectory.Tests/` — xUnit tests (`net10.0-windows10.0.19041.0`) for the pipeline, duplicates, hash cache,
   suspicion rules, metadata, video helpers and the headless mode. `TestFiles.cs` builds throwaway folders and tiny JPEGs
   with EXIF. The app project exposes its internals to it (`InternalsVisibleTo`).
 - `coverage.runsettings` — coverage config (windows, WinRT classifier and `GridFilterRow`/`VideoMenu` are left out).
@@ -76,12 +76,12 @@ earliest). It does not recurse into subdirectories.
 ## Build & run
 
 ```sh
-dotnet build PictureDirectory.slnx
-dotnet run --project PictureDirectory/PictureDirectory.csproj
-dotnet publish PictureDirectory/PictureDirectory.csproj -c Release   # output: artifacts/release
+dotnet build MediaDirectory.slnx
+dotnet run --project MediaDirectory/MediaDirectory.csproj
+dotnet publish MediaDirectory/MediaDirectory.csproj -c Release   # output: artifacts/release
 ```
 
-Tests: `dotnet test PictureDirectory.slnx` (add `--settings coverage.runsettings --collect:"XPlat Code Coverage"` for coverage).
+Tests: `dotnet test MediaDirectory.slnx` (add `--settings coverage.runsettings --collect:"XPlat Code Coverage"` for coverage).
 The WinRT classifier and the forms are not covered; the rest of the logic is. `VideoCompressor` is tested against a fake
 ffmpeg/ffprobe (`FakeFfmpeg` swaps the `ProbeOutput` and `EncoderRun` seams, so those tests do not run in parallel); only the
 code that starts the real processes is left uncovered.

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="MediaDirectory/MediaDirectory.csproj" />
+  <Project Path="MediaDirectory.Tests/MediaDirectory.Tests.csproj" />
+</Solution>

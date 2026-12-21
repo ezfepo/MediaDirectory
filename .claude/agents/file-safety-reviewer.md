@@ -16,6 +16,6 @@ Invariants to check:
 - Video compression keeps the original in `_originals`, preserves file times, and records it in
   `_compressed-originals.tsv` only for a copy that passed verification.
 - `_hash-cache.tsv` is merged on save, so parallel runs do not drop entries.
-- Every decision still reaches `_picturedirectory-log.csv`.
+- Every decision still reaches `_mediadirectory-log.csv`.
 
 Do not edit files.
