@@ -300,16 +300,33 @@ public class SortProgressTests
         Assert.False(File.Exists(dir.Combine(MediaOrganizer.LogFileName)));
     }
 
-    [Fact]
-    public void A_file_without_any_valid_date_is_dated_today_and_says_so()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_without_any_valid_date_goes_to_todays_folder_and_says_so(bool duplicateCheck)
     {
-        using var dir = new TempFolder();
-        string scan = dir.Write("scan.jpg", "no metadata at all");
+        using var temp = new TempFolder();
+        string library = temp.Combine("library");
+        temp.Write("library/2020-01-01/other.jpg", "same size, other bytes"); // same size: the duplicate check hashes the file
+        string scan = temp.Write("library/inbox/scan.jpg", "no metadata in here!!!");
         TempFolder.SetAllTimes(scan, new DateTime(1995, 1, 1)); // before 2000: ignored like any wrong date
 
-        // Called directly: in a real sort, reading the file first makes its last-access time today, which is then the earliest.
-        (DateTime date, string? note) = MediaOrganizer.GetEarliestDate(dir.Path, scan, "scan.jpg", new DateTime(2150, 1, 1));
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(
+            Options(temp.Combine("library", "inbox"), library, duplicates: duplicateCheck), null);
 
-        Assert.Equal((DateTime.Today, "no valid date (used today)"), (date, note));
+        // Hashing and reading the file make its last-access time today; that must not count as a date of the file.
+        SortMove move = Assert.Single(summary.Moves);
+        string today = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal((today, "no valid date (used today)"), (move.Destination, move.Reason));
+        Assert.True(File.Exists(temp.Combine("library", "inbox", today, "scan.jpg")));
+    }
+
+    [Fact]
+    public void The_earliest_valid_timestamp_wins_and_wrong_ones_are_ignored()
+    {
+        var times = new FileTimes(new DateTime(2021, 3, 3), new DateTime(1995, 1, 1), DateTime.Now.AddYears(5));
+
+        Assert.Equal((new DateTime(2021, 3, 3), (string?)null),
+            MediaOrganizer.GetEarliestDate(@"C:\inbox", times, "scan.jpg", new DateTime(1980, 1, 1)));
     }
 }

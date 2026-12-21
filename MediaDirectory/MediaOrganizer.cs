@@ -47,6 +47,13 @@ internal sealed class OrganizeSummary
     }
 }
 
+/// <summary>A file's timestamps, read once when the folder is listed, before the run opens the file.</summary>
+internal sealed record FileTimes(DateTime Created, DateTime Accessed, DateTime Written)
+{
+    public static FileTimes Of(string path) =>
+        new(File.GetCreationTime(path), File.GetLastAccessTime(path), File.GetLastWriteTime(path));
+}
+
 internal enum SortStage { Indexing, PreparingClassifier, Sorting }
 
 /// <summary>Where one file went.</summary>
@@ -110,6 +117,8 @@ internal static partial class MediaOrganizer
         var summary = new OrganizeSummary();
         string root = Path.GetFullPath(options.Directory);
         string[] files = System.IO.Directory.GetFiles(root).Where(f => IsSupported(f)).ToArray();
+        // Read before anything opens the files: hashing them or reading their EXIF makes their last-access time "now".
+        FileTimes[] times = [.. files.Select(FileTimes.Of)];
         summary.Total = files.Length;
 
         HashCache? cache = null;
@@ -178,7 +187,7 @@ internal static partial class MediaOrganizer
                 string reason;
                 try
                 {
-                    (destination, reason) = await ProcessFileAsync(root, filePath, options, duplicates, classifier, summary);
+                    (destination, reason) = await ProcessFileAsync(root, filePath, times[i], options, duplicates, classifier, summary);
                 }
                 catch (Exception ex)
                 {
@@ -301,7 +310,7 @@ internal static partial class MediaOrganizer
     }
 
     private static async Task<(string Destination, string Reason)> ProcessFileAsync(
-        string root, string filePath, OrganizeOptions options,
+        string root, string filePath, FileTimes times, OrganizeOptions options,
         DuplicateFinder? duplicates, ContentClassifier? classifier, OrganizeSummary summary)
     {
         string fileName = Path.GetFileName(filePath);
@@ -348,7 +357,7 @@ internal static partial class MediaOrganizer
         }
 
         // 4. Date folder (original behavior).
-        (DateTime date, string? dateNote) = GetEarliestDate(root, filePath, fileName, metadata.DateTaken);
+        (DateTime date, string? dateNote) = GetEarliestDate(root, times, fileName, metadata.DateTaken);
         string dayFolder = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         string dateFolder = options.GroupByMonth
             ? Path.Combine(date.ToString("yyyy-MM", CultureInfo.InvariantCulture), dayFolder)
@@ -421,13 +430,13 @@ internal static partial class MediaOrganizer
     // signal can be wrong on its own (see CLAUDE.md). Dates before 2000 are ignored (blank 1980 file
     // times, unset camera clocks). When the processed folder is a year folder (e.g. C:\Photos\2025),
     // the earliest date inside that year wins over older ones outside it, if there is one.
-    internal static (DateTime Date, string? Note) GetEarliestDate(string root, string filePath, string fileName, DateTime? exifDate)
+    internal static (DateTime Date, string? Note) GetEarliestDate(string root, FileTimes times, string fileName, DateTime? exifDate)
     {
         List<(DateTime Date, string Source)> candidates =
         [
-            (File.GetCreationTime(filePath), "creation time"),
-            (File.GetLastAccessTime(filePath), "last access time"),
-            (File.GetLastWriteTime(filePath), "last write time"),
+            (times.Created, "creation time"),
+            (times.Accessed, "last access time"),
+            (times.Written, "last write time"),
         ];
 
         if (exifDate.HasValue)
