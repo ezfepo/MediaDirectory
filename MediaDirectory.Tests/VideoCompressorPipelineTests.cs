@@ -530,6 +530,20 @@ public class VideoCompressorCompressTests
     }
 
     [Fact]
+    public void ForgetCompressed_leaves_a_list_without_the_record_untouched()
+    {
+        using var dir = new TempFolder();
+        string list = dir.Write(VideoCompressor.CompressedListFileName, "7\tdef\tC:\\b.mp4\r\n");
+        DateTime written = File.GetLastWriteTimeUtc(list);
+
+        Assert.True(VideoCompressor.ForgetCompressed(list, "5000\tabc\tC:\\a.mp4"));
+
+        Assert.Equal("7\tdef\tC:\\b.mp4\r\n", File.ReadAllText(list));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(list));
+        Assert.False(File.Exists(list + ".tmp"));
+    }
+
+    [Fact]
     public void ForgetCompressed_gives_up_and_says_so_while_the_list_stays_locked()
     {
         using var dir = new TempFolder();

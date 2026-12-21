@@ -653,8 +653,6 @@ internal static partial class MediaOrganizer
     [GeneratedRegex(@"(?<!\d)(\d{8})-WA\d", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WhatsAppDateInName();
 
-    private static DateTime Min(DateTime a, DateTime b) => a < b ? a : b;
-
     private static string Csv(string value) =>
         value.IndexOfAny([';', '"', '\n', '\r']) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
 }

@@ -475,4 +475,48 @@ public class SortProgressTests
         Assert.True(File.Exists(a));
         Assert.False(Directory.Exists(dir.Combine("2020-05"))); // neither the day folder nor the month folder made for it
     }
+
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("review")]
+    [InlineData("error")]
+    public async Task Every_kind_of_decision_is_undone_when_its_row_cannot_be_written(string kind)
+    {
+        using var temp = new TempFolder();
+        string library = temp.Combine("library");
+        string inbox = temp.Combine("library", "inbox");
+        temp.Write("library/2018-01-01/old.jpg", "the same picture");
+        string file = kind switch
+        {
+            "duplicate" => temp.Write("library/inbox/a-copy.jpg", "the same picture"),
+            "review" => temp.Write("library/inbox/Screenshot_20231130-221004.png", "not really a png"),
+            _ => temp.WriteJpeg("library/inbox/locked.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "x"),
+        };
+        using var viewer = kind == "error" ? new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read) : null;
+
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(Options(inbox, library, duplicates: true), null,
+            openLog: _ => new StreamWriter(new FailingStream()) { AutoFlush = true });
+
+        Assert.True(File.Exists(file));
+        Assert.Empty(summary.Moves);
+        Assert.Equal((0, 0, 0, 0), (summary.Duplicates, summary.Review, summary.Failed, summary.Processed));
+        Assert.False(Directory.Exists(Path.Combine(inbox, MediaOrganizer.DuplicatesFolder)));
+        Assert.False(Directory.Exists(Path.Combine(inbox, MediaOrganizer.ReviewFolder)));
+        Assert.NotNull(summary.LogFailed);
+    }
+
+    [Fact]
+    public async Task A_new_folder_that_another_file_of_the_run_went_to_is_kept()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        string b = dir.WriteJpeg("b.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 11:00:00", "b");
+
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(Options(dir.Path), null,
+            openLog: _ => new StreamWriter(new FailingStream(goodWrites: 1)) { AutoFlush = true });
+
+        Assert.True(File.Exists(dir.Combine("2020-05-05", "a.jpg")));
+        Assert.True(File.Exists(b));
+        Assert.Equal((1, 1), (summary.Dated, summary.DayFolders));
+    }
 }

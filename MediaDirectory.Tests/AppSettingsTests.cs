@@ -191,4 +191,53 @@ public class SortSummaryTests
     [Fact]
     public void Short_summary_says_when_the_run_was_cancelled() =>
         Assert.Equal("2 sorted, cancelled", SortReport.ShortSummary(new OrganizeSummary { Dated = 2, Cancelled = true }));
+
+    [Fact]
+    public void A_broken_settings_file_whose_copy_cannot_be_kept_still_loads_the_defaults()
+    {
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json", "{ not json");
+        string bad = temp.Write("settings.json.bad", "an older broken copy");
+
+        AppSettings settings;
+        using (new FileStream(bad, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            settings = AppSettings.Load(path);
+        }
+
+        Assert.Equal("", settings.LibraryPath);
+        Assert.Equal("an older broken copy", File.ReadAllText(bad));
+    }
+
+    [Fact]
+    public void An_old_library_file_that_cannot_be_read_is_skipped()
+    {
+        using var temp = new TempFolder();
+        string legacy = temp.Write("library.txt", @"D:\Pictures");
+
+        AppSettings settings;
+        using (new FileStream(legacy, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            settings = AppSettings.Load(temp.Combine("settings.json"), legacy);
+        }
+
+        Assert.Equal("", settings.LibraryPath);
+    }
+
+    [Fact]
+    public void Settings_that_cannot_be_saved_leave_the_old_file_and_no_temporary_one()
+    {
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json", "{}");
+
+        bool saved;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            saved = new AppSettings { LibraryPath = @"D:\Pictures" }.Save(path);
+        }
+
+        Assert.False(saved);
+        Assert.Equal("{}", File.ReadAllText(path));
+        Assert.False(File.Exists(path + ".tmp"));
+    }
 }

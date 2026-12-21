@@ -495,6 +495,24 @@ public class SimilarFinderTests
     }
 
     [Fact]
+    public void A_locked_cache_is_neither_read_nor_saved_and_the_search_still_works()
+    {
+        using var dir = new TempFolder();
+        Scene(dir.Combine("2020/IMG_0412.jpg"), 1600, 1200);
+        Scene(dir.Combine("2020/IMG-20200101-WA0001.jpg"), 400, 300);
+        string cache = dir.Write(SimilarFinder.CacheFileName, "locked by a backup tool");
+
+        SimilarSummary summary;
+        using (new FileStream(cache, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            summary = SimilarFinder.Run(new SimilarOptions(dir.Path, MoveCopies: false), null);
+        }
+
+        Assert.Equal((2, 1), (summary.ImagesScanned, summary.Matches.Count));
+        Assert.Equal("locked by a backup tool", File.ReadAllText(cache));
+    }
+
+    [Fact]
     public void Cache_lines_with_broken_hashes_or_details_are_read_again()
     {
         using var dir = new TempFolder();
@@ -866,6 +884,41 @@ public class VideoSimilarityTests
 
             Assert.Equal((0, 2), (summary.VideosScanned, summary.Unreadable));
             Assert.All(grabbed, path => Assert.Equal(badFrame, path)); // the one ffprobe could not read was never opened
+        }
+        finally
+        {
+            VideoSimilarity.FrameGrabber = original;
+        }
+    }
+
+    [Fact]
+    public async Task A_locked_video_cache_and_a_video_locked_while_read_do_not_stop_the_search()
+    {
+        using var dir = new TempFolder();
+        string big = dir.Write("2020/VID_0001.mp4", new byte[4000]);
+        string small = dir.Write("2020/VID-20200101-WA0001.mp4", new byte[500]);
+        string locked = dir.Write("2020/VID_0002.mp4", new byte[3000]);
+        using var fake = new FakeFfmpeg();
+        fake.Probes[big] = FakeFfmpeg.ProbeJson(30, width: 1920, height: 1080);
+        fake.Probes[small] = FakeFfmpeg.ProbeJson(30, width: 848, height: 480);
+        fake.Probes[locked] = FakeFfmpeg.ProbeJson(60);
+        string cache = dir.Write(VideoSimilarity.CacheFileName, "locked by a backup tool");
+
+        Func<string, double, CancellationToken, Task<byte[]?>> original = VideoSimilarity.FrameGrabber;
+        VideoSimilarity.FrameGrabber = (path, _, _) => path == locked
+            ? throw new IOException("being copied by another program")
+            : Task.FromResult<byte[]?>(Frame(Scene));
+        try
+        {
+            VideoSimilarSummary summary;
+            using (new FileStream(cache, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                summary = await VideoSimilarity.RunAsync(new VideoSimilarOptions(dir.Path, MoveCopies: false), null);
+            }
+
+            Assert.Equal((2, 1), (summary.VideosScanned, summary.Unreadable));
+            Assert.Single(summary.Matches);
+            Assert.Equal("locked by a backup tool", File.ReadAllText(cache));
         }
         finally
         {
