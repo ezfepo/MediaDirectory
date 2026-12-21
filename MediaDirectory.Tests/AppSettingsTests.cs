@@ -36,6 +36,8 @@ public class AppSettingsTests
             NearDuplicateFolder = @"D:\Pictures\2024",
             VideoTargetMbps = 4.5,
             VideoFastMode = true,
+            CompressFolder = @"D:\Videos",
+            CompressSubfolders = false,
             LastSection = "settings",
             LastSortSummary = "3 files sorted",
             LastSortTime = new DateTime(2026, 12, 21, 10, 30, 0),
@@ -59,6 +61,7 @@ public class AppSettingsTests
         Assert.DoesNotContain("NearDuplicateVideos", File.ReadAllText(path));
         Assert.Equal(4.5, read.VideoTargetMbps);
         Assert.True(read.VideoFastMode);
+        Assert.Equal((@"D:\Videos", false), (read.CompressFolder, read.CompressSubfolders));
         Assert.Equal("settings", read.LastSection);
         Assert.Equal("3 files sorted", read.LastSortSummary);
         Assert.Equal(new DateTime(2026, 12, 21, 10, 30, 0), read.LastSortTime);

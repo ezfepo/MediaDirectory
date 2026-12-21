@@ -18,14 +18,17 @@ earliest). It does not recurse into subdirectories.
   `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_mediadirectory-progress.txt`.
 - `MediaDirectory/frmMain.cs` — the main window, built in code (no designer file): side menu, library under it, one
   page per section (Ctrl+1..4), kept alive so a section keeps running while another is shown; the window does not
-  close while one is busy. `frmCompress` is shown inside it as a page (`TopLevel = false`) until its own phase of
-  the UI revamp; its dialogs use `DialogOwner` (the main window).
+  close while one is busy. Every section is a `UserControl` in `Views/`; Enter presses each page's `RunButton`, which
+  only ever starts a read-only step (sort excepted), never a move.
 - `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `ThinProgressBar`,
   `SortView` (choose → sorting with progress, counts per destination and the last moves, Cancel → result with links to
   the folders and the run log; a preview shows the decisions in a list filtered by the tiles, with Save the list and
   Sort these files, and Enter never starts moving after a preview), `NearDuplicatesView` (folder, Pictures/Videos/Both and how
   close → search with progress and Cancel → every copy next to its keeper, ticked, filtered by kind, Move checked copies;
-  Enter only starts a search), `ThumbnailLoader` (background thumbnails, reusable) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
+  Enter only starts a search), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
+  scan with progress → tiles per group that filter the list, checked totals and disk space → compress with progress,
+  time left and Cancel, the PC kept awake → result on the page with Try again for the ones not done),
+  `ThumbnailLoader` (background thumbnails, reusable) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
   (`AutoScaleMode.Dpi`), so pages are created in its constructor; auto-sized buttons must use `GrowAndShrink`.
 - `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
   (library, recent folders, sort options, near-duplicate and video defaults, window size). Loading never throws:
@@ -46,14 +49,16 @@ earliest). It does not recurse into subdirectories.
   Text rules (OCR meme/flyer and the 20–59 character grey zone) skip images with camera EXIF.
   Faceless images with 20–59 OCR characters go to `_review`; faceless phone-screen-shaped images go to
   `_memes_and_flyers` when landscape and to `_review` when portrait.
-- `VideoCompressor.cs` + `frmCompress.cs` — optional H.265 re-encoding through an external `ffmpeg`, and
+- `VideoCompressor.cs` + `CompressionRun.cs` — optional H.265 re-encoding through an external `ffmpeg`, and
   MP4 conversion (stream copy or H.264) of the other containers that are not worth compressing;
   originals are moved to `_originals` (never deleted), file timestamps are kept, and
   `_compressed-originals.tsv` keeps them visible to the duplicate check. Recording location and camera model
-  are kept, including from `.mov` sources.
+  are kept, including from `.mov` sources. `CompressionRun` runs a list one by one (a failure is explained and the run goes
+  on, Cancel stops the video in hand and keeps its original), reports a `CompressProgress` and writes
+  `_mediadirectory-compression.csv` (to "… (2).csv" while that is locked).
 - `FfmpegInstaller.cs` — offers to install `ffmpeg` through winget when it is missing.
-- `frmCompressResult.cs`, `GridFilterRow.cs`, `VideoMenu.cs` — result window with retry, per-column filters and the
-  right-click menu of the compression screen.
+- `GridFilterRow.cs`, `VideoMenu.cs` — per-column filters (plus an `Extra` condition the tiles set) and the right-click
+  menu of the compression list.
 - `SimilarFinder.cs` + `SimilarityRules.cs` + `ImageHash.cs` + `NearDuplicateSearch.cs` — the Near duplicates page and headless `--similar [--move-similar]`.
   `NearDuplicateSearch` runs pictures, videos or both (videos are skipped without ffmpeg, through the `VideoToolAvailable` seam),
   reports a `ScanProgress` (stage, done/total) and writes the reports; it never moves anything.
@@ -85,7 +90,7 @@ earliest). It does not recurse into subdirectories.
 - `MediaDirectory.Tests/` — xUnit tests (`net10.0-windows10.0.19041.0`) for the pipeline, duplicates, hash cache,
   suspicion rules, metadata, video helpers and the headless mode. `TestFiles.cs` builds throwaway folders and tiny JPEGs
   with EXIF. The app project exposes its internals to it (`InternalsVisibleTo`).
-- `coverage.runsettings` — coverage config (windows, WinRT classifier and `GridFilterRow`/`VideoMenu` are left out).
+- `coverage.runsettings` — coverage config (views, WinRT classifier and `GridFilterRow`/`VideoMenu` are left out).
 - `.github/workflows/ci.yml` — builds in Release and runs the tests with coverage on `windows-latest`.
 
 ## Claude Code setup (`.claude/`)

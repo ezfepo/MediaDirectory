@@ -27,7 +27,7 @@ internal sealed class frmMain : Form
     private readonly List<(string Key, NavButton Button, Control Page)> _sections = [];
     private readonly SortView _sort;
     private readonly NearDuplicatesView _near;
-    private readonly frmCompress _compress;
+    private readonly CompressView _compress;
     private readonly SettingsView _settingsView;
     private string _current = "";
 
@@ -54,7 +54,7 @@ internal sealed class frmMain : Form
 
         _sort = new SortView(settings, Save);
         _near = new NearDuplicatesView(settings, Save);
-        _compress = Embed(new frmCompress(settings.RecentFolders.FirstOrDefault() ?? "", settings.LibraryPath, settings, Save));
+        _compress = new CompressView(settings, Save);
         _settingsView = new SettingsView(settings, Save);
         _settingsView.Changed += (_, _) => SettingsChanged();
 
@@ -69,8 +69,7 @@ internal sealed class frmMain : Form
         nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         nav.Controls.Add(AddSection(SortKey, "Sort new files", Theme.GlyphSort, _sort));
         nav.Controls.Add(AddSection(NearKey, "Near duplicates", Theme.GlyphCopies, _near));
-        nav.Controls.Add(AddSection(CompressKey, "Compress videos", Theme.GlyphVideo,
-            Frame("Compress videos", "Re-encodes large videos to H.265. Originals are kept in _originals.", _compress)));
+        nav.Controls.Add(AddSection(CompressKey, "Compress videos", Theme.GlyphVideo, _compress));
         var filler = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         nav.Controls.Add(filler);
         nav.Controls.Add(Theme.Line(Theme.Border));
@@ -184,6 +183,7 @@ internal sealed class frmMain : Form
         {
             SortKey => _sort.RunButton,
             NearKey => _near.RunButton,
+            CompressKey => _compress.RunButton,
             _ => null,
         };
         _settings.LastSection = key;
@@ -195,61 +195,12 @@ internal sealed class frmMain : Form
         ShowLibrary();
         _sort.RefreshRecentFolders();
         _near.ApplySettings();
+        _compress.ApplySettings();
     }
 
     private void ShowLibrary()
     {
         _libraryPath.Text = _settings.LibraryPath.Length > 0 ? _settings.LibraryPath : "Not set";
         _tips.SetToolTip(_libraryPath, _settings.LibraryPath);
-    }
-
-    /// <summary>Turns a window into a page of this one.</summary>
-    private static T Embed<T>(T form) where T : Form
-    {
-        form.TopLevel = false;
-        form.FormBorderStyle = FormBorderStyle.None;
-        form.MinimumSize = Size.Empty;
-        form.Dock = DockStyle.Fill;
-        form.BackColor = Theme.Content;
-        form.Visible = true;
-        ShrinkButtons(form);
-        return form;
-    }
-
-    /// <summary>
-    /// Buttons only grow by default, so they would keep the size the window scaling gave them on top of their text;
-    /// sized to their text they look the same at every display scale.
-    /// </summary>
-    private static void ShrinkButtons(Control parent)
-    {
-        foreach (Control control in parent.Controls)
-        {
-            if (control is Button { AutoSize: true } button)
-            {
-                button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-                button.MinimumSize = new Size(0, 32);
-                button.Padding = new Padding(8, 0, 8, 0);
-            }
-
-            ShrinkButtons(control);
-        }
-    }
-
-    /// <summary>A section title and its explanation above the content.</summary>
-    private static TableLayoutPanel Frame(string title, string explanation, Control body)
-    {
-        var frame = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(36, 28, 36, 12), BackColor = Theme.Content };
-        frame.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        frame.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        frame.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        frame.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        frame.Controls.Add(Theme.TitleLabel(title));
-        Label intro = Theme.MutedLabel(explanation);
-        intro.Margin = new Padding(0, 0, 0, 12);
-        frame.Controls.Add(intro);
-        body.Dock = DockStyle.Fill;
-        body.Margin = Padding.Empty;
-        frame.Controls.Add(body);
-        return frame;
     }
 }

@@ -52,6 +52,10 @@ internal sealed class AppSettings
     public bool? LegacyNearDuplicateVideos { get; set; }
 
     public double VideoTargetMbps { get; set; } = VideoCompressor.DefaultMbps;
+
+    /// <summary>The folder last scanned for videos to compress.</summary>
+    public string CompressFolder { get; set; } = "";
+    public bool CompressSubfolders { get; set; } = true;
     public bool VideoFastMode { get; set; }
 
     public string? LastSection { get; set; }
@@ -150,6 +154,7 @@ internal sealed class AppSettings
         LegacyNearDuplicateVideos = null;
         NearDuplicateMedia = Enum.IsDefined(NearDuplicateMedia) ? NearDuplicateMedia : NearDuplicateMedia.Pictures;
         NearDuplicateFolder = (NearDuplicateFolder ?? "").Trim();
+        CompressFolder = (CompressFolder ?? "").Trim();
         VideoTargetMbps = double.IsFinite(VideoTargetMbps)
             ? Math.Round(Math.Clamp(VideoTargetMbps, MinMbps, MaxMbps), 1)
             : VideoCompressor.DefaultMbps;

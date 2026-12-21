@@ -1,0 +1,142 @@
+using System.Globalization;
+using System.Text;
+
+namespace MediaDirectory;
+
+/// <summary>A video that was left as it was, with a reason a person can act on and the technical detail.</summary>
+internal sealed record CompressFailure(VideoInfo Video, string Reason, string Detail);
+
+/// <summary>A video that was compressed or converted: where the new file is and its size.</summary>
+internal sealed record CompressedVideo(VideoInfo Video, string NewPath, long NewSize);
+
+/// <summary>
+/// Progress of a compression run. <paramref name="Share"/> is the part of the total length done (0 to 1);
+/// <paramref name="Finished"/> or <paramref name="Failed"/> is set once, when a video ends.
+/// </summary>
+internal sealed record CompressProgress(
+    int Index, int Count, VideoInfo Video, double Share, CompressedVideo? Finished = null, CompressFailure? Failed = null);
+
+internal sealed record CompressionResult(int Selected, IReadOnlyList<CompressedVideo> Done, IReadOnlyList<CompressFailure> Failures, bool Cancelled)
+{
+    public long Saved => Done.Sum(d => d.Video.Size - d.NewSize);
+
+    public bool AnyConverted => Done.Any(d => d.Video.State == VideoState.Convert) || Failures.Any(f => f.Video.State == VideoState.Convert);
+
+    public int NotTried => Selected - Done.Count - Failures.Count;
+}
+
+/// <summary>How the videos of a scan split up, for the tiles above the list.</summary>
+internal sealed record ScanSummary(int Candidates, int ToConvert, int AlreadySmall, int Skipped, long PossibleSaving)
+{
+    public static ScanSummary Of(IEnumerable<VideoInfo> videos)
+    {
+        List<VideoInfo> list = [.. videos];
+        return new ScanSummary(
+            list.Count(v => v.State == VideoState.Candidate),
+            list.Count(v => v.State == VideoState.Convert),
+            list.Count(v => v.State == VideoState.AlreadySmall),
+            list.Count(v => v.State is VideoState.Hdr or VideoState.Unreadable),
+            list.Sum(v => v.EstimatedSaving));
+    }
+}
+
+/// <summary>
+/// Compresses or converts a list of videos one after the other with <see cref="VideoCompressor.CompressAsync"/>, writing
+/// a line per video to <see cref="LogFileName"/>. A video that fails is left as it was and the run goes on; cancelling stops
+/// the video being encoded (its original stays) and the rest are not tried.
+/// </summary>
+internal static class CompressionRun
+{
+    public const string LogFileName = "_mediadirectory-compression.csv";
+
+    public static async Task<CompressionResult> RunAsync(
+        IReadOnlyList<VideoInfo> videos, string root, string library, string encoder, bool fast,
+        IProgress<CompressProgress>? progress, CancellationToken token)
+    {
+        string logPath = Path.Combine(root, LogFileName);
+        List<CompressedVideo> done = [];
+        List<CompressFailure> failures = [];
+        double total = Math.Max(0.001, videos.Sum(v => v.Seconds));
+        double finished = 0;
+
+        try
+        {
+            for (int i = 0; i < videos.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                VideoInfo video = videos[i];
+                double before = finished;
+                int index = i;
+                progress?.Report(new CompressProgress(i, videos.Count, video, before / total));
+                var share = new Progress<double>(part =>
+                    progress?.Report(new CompressProgress(index, videos.Count, video, Math.Clamp((before + part * video.Seconds) / total, 0, 1))));
+
+                try
+                {
+                    (string newPath, long size) = await VideoCompressor.CompressAsync(video, root, library, encoder, fast, share, token).ConfigureAwait(false);
+                    var result = new CompressedVideo(video, newPath, size);
+                    done.Add(result);
+                    Log(logPath, video, video.State == VideoState.Convert ? "converted to mp4" : "compressed", size, "");
+                    progress?.Report(new CompressProgress(i, videos.Count, video, (before + video.Seconds) / total, Finished: result));
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    var failure = new CompressFailure(video, Explain(ex), ex.Message);
+                    failures.Add(failure);
+                    Log(logPath, video, failure.Reason, video.Size, failure.Detail);
+                    progress?.Report(new CompressProgress(i, videos.Count, video, (before + video.Seconds) / total, Failed: failure));
+                }
+
+                finished += video.Seconds;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return new CompressionResult(videos.Count, done, failures, Cancelled: true);
+        }
+
+        return new CompressionResult(videos.Count, done, failures, Cancelled: false);
+    }
+
+    /// <summary>A reason a person can act on, from the exception <see cref="VideoCompressor.CompressAsync"/> threw.</summary>
+    public static string Explain(Exception ex) => ex.Message switch
+    {
+        var m when m.Contains("not smaller") => "Already efficient: the new copy was not smaller",
+        var m when m.Contains("does not match") => "The new copy lost length or sound, so it was discarded",
+        var m when m.Contains("disk space") => "Not enough free disk space",
+        var m when m.Contains("already holds") => "An original with this name is already in _originals",
+        var m when m.Contains("already exists") => "Another file with the new name already exists",
+        var m when m.StartsWith("ffmpeg failed", StringComparison.Ordinal) => "The encoder failed on this video",
+        _ => "Could not be processed",
+    };
+
+    /// <summary>
+    /// Adds a line to the log. While it is locked (open in Excel) the line goes to "… (2).csv" instead; the log is
+    /// best effort and never stops the run.
+    /// </summary>
+    internal static void Log(string path, VideoInfo video, string result, long sizeAfter, string detail)
+    {
+        static string Csv(string value) => $"\"{value.Replace("\"", "\"\"")}\"";
+
+        string line = string.Join(';',
+            DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            Csv(video.Path), Csv(result), video.Size, sizeAfter, Csv(detail)) + Environment.NewLine;
+
+        foreach (string target in new[] { path, Path.ChangeExtension(path, null) + " (2).csv" })
+        {
+            try
+            {
+                if (!File.Exists(target))
+                {
+                    File.WriteAllText(target, $"date;file;result;bytes before;bytes after;detail{Environment.NewLine}", new UTF8Encoding(true));
+                }
+
+                File.AppendAllText(target, line);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+}

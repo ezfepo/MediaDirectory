@@ -167,11 +167,13 @@ internal static class VideoCompressor
     }
 
     public static async Task<List<VideoInfo>> ScanAsync(
-        string root, bool includeSubfolders, double mbps1080, IProgress<string>? progress, CancellationToken token)
+        string root, bool includeSubfolders, double mbps1080, IProgress<string>? progress, CancellationToken token,
+        IProgress<(int Done, int Total)>? counts = null)
     {
         string[] files = FindVideos(root, includeSubfolders).ToArray();
         var results = new VideoInfo[files.Length];
         int done = 0;
+        counts?.Report((0, files.Length));
 
         await Parallel.ForEachAsync(
             Enumerable.Range(0, files.Length),
@@ -181,6 +183,7 @@ internal static class VideoCompressor
                 results[i] = await ProbeAsync(files[i], mbps1080, ct);
                 int count = Interlocked.Increment(ref done);
                 progress?.Report($"Reading {count} of {files.Length}: {System.IO.Path.GetFileName(files[i])}");
+                counts?.Report((count, files.Length));
             });
 
         return [.. results];
