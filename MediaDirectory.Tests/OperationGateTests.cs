@@ -195,13 +195,21 @@ public sealed class OperationGateTests : IDisposable
     public void A_warning_that_fails_to_show_does_not_leave_the_turn_taken()
     {
         var gate = new OperationGate(LockPath, knownProblem: "the lock may not keep others out");
-        gate.LockUnavailable += (_, _) => throw new ObjectDisposedException("frmMain"); // the window is closing
+        int shown = 0;
+        gate.LockUnavailable += (_, _) =>
+        {
+            if (++shown == 1)
+            {
+                throw new ObjectDisposedException("frmMain"); // the window is closing
+            }
+        };
 
         Assert.Throws<ObjectDisposedException>(() => gate.TryStart("A sort", "Sort new files"));
 
         Assert.Null(gate.Running);
-        using IDisposable? next = gate.TryStart("A video scan", "Compress videos"); // already warned: no second throw
+        using IDisposable? next = gate.TryStart("A video scan", "Compress videos");
         Assert.NotNull(next);
+        Assert.Equal(2, shown); // not seen the first time, so said again
         next!.Dispose();
         using IDisposable? other = new OperationGate(LockPath).TryStart("A headless sort", "a scheduled run"); // file let go
         Assert.NotNull(other);
@@ -233,5 +241,44 @@ public sealed class OperationGateTests : IDisposable
 
         Assert.Null(other.TryStart("A headless sort", "a scheduled run"));
         Assert.True(other.BusyMessage.Length < 1000);
+    }
+
+    private sealed class FailingClose : IDisposable
+    {
+        public void Dispose() => throw new IOException("the network share is gone");
+    }
+
+    [Fact]
+    public void A_turn_ends_even_when_its_lock_file_cannot_be_closed()
+    {
+        bool ended = false;
+
+        OperationGate.Release(new FailingClose(), () => ended = true);
+
+        Assert.True(ended);
+    }
+
+    [Fact]
+    public void A_lock_that_cannot_be_used_replaces_the_milder_known_problem_and_is_said()
+    {
+        File.WriteAllText(LockPath, "");
+        File.SetAttributes(LockPath, FileAttributes.ReadOnly); // and the temporary folder rejects it too
+        try
+        {
+            var gate = new OperationGate(LockPath, knownProblem: "the lock is in the temporary folder");
+            List<string> said = [];
+            gate.LockUnavailable += (_, problem) => said.Add(problem);
+
+            gate.TryStart("A sort", "Sort new files")!.Dispose();
+            gate.TryStart("A video scan", "Compress videos")!.Dispose();
+
+            string problem = Assert.Single(said);
+            Assert.StartsWith($"The lock file {LockPath} cannot be used", problem);
+            Assert.Equal(problem, gate.LockProblem);
+        }
+        finally
+        {
+            File.SetAttributes(LockPath, FileAttributes.Normal);
+        }
     }
 }

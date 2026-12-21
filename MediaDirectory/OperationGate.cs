@@ -14,6 +14,7 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
 {
     private readonly Lock _lock = new();
     private bool _announced;
+    private bool _unusable;
     private Turn? _running;
 
     /// <summary>The name of the lock file, always: whatever folder is chosen, it can never be one of the person's files.</summary>
@@ -128,6 +129,11 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
             }
             catch
             {
+                lock (_lock)
+                {
+                    _announced = false; // not seen: say it again next time
+                }
+
                 turn.Dispose(); // the caller never gets the turn: end it, or this window would refuse everything
                 throw;
             }
@@ -147,7 +153,8 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
         try
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(lockPath)!);
-            held = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+            // Unbuffered: a write that fails leaves nothing behind for the close to try (and fail) again.
+            held = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read, bufferSize: 1);
         }
         catch (IOException ex) when (IsSharingViolation(ex))
         {
@@ -155,8 +162,11 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            if (LockProblem is null)
+            if (!_unusable)
             {
+                // Replaces a milder known problem (lock in the temporary folder): now there is no lock at all, so say that.
+                _unusable = true;
+                _announced = false;
                 LockProblem = $"The lock file {lockPath} cannot be used ({ex.Message}), so Media Directory cannot tell whether another " +
                     "window or a scheduled run is working. Operations still run one at a time here; do not start them in another window meanwhile.";
             }
@@ -225,8 +235,24 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
             }
 
             _ended = true;
+            Release(held, () => gate.End(this));
+        }
+    }
+
+    /// <summary>Closes the lock file and ends the turn; the turn ends even when closing the file fails (a lost network share).</summary>
+    internal static void Release(IDisposable? held, Action end)
+    {
+        try
+        {
             held?.Dispose();
-            gate.End(this);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Windows lets go of the handle all the same; the window must not stay "busy" for good.
+        }
+        finally
+        {
+            end();
         }
     }
 }
