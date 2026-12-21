@@ -14,6 +14,7 @@ internal static class TestSetup
     internal static void UseATestLockFile()
     {
         OperationGate.DefaultLockPath = Path.Combine(Folder, "operation.lock");
+        OperationGate.DefaultLockProblem = null;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
             try

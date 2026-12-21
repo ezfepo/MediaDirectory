@@ -35,7 +35,7 @@ internal static class Program
 
         // One operation at a time, also across the window and other headless runs.
         bool similar = args.Contains("--similar");
-        var gate = new OperationGate(OperationGate.DefaultLockPath);
+        var gate = new OperationGate(OperationGate.DefaultLockPath, OperationGate.DefaultLockProblem);
         using IDisposable? turn = gate.TryStart(similar ? "A headless near-duplicate search" : "A headless sort", "a scheduled run");
         if (turn is null)
         {

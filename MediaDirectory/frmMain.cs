@@ -52,7 +52,7 @@ internal sealed class frmMain : Form
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
 
-        var gate = new OperationGate(OperationGate.DefaultLockPath); // one operation at a time, here and in any other window
+        var gate = new OperationGate(OperationGate.DefaultLockPath, OperationGate.DefaultLockProblem); // one operation at a time, here and in any other window
         // Shown before the operation does anything (and before its own questions), while it holds its turn.
         gate.LockUnavailable += (_, problem) => MessageBox.Show(this, problem, "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         _sort = new SortView(settings, Save, gate);

@@ -8,9 +8,12 @@ namespace MediaDirectory;
 /// processes too: a second window or a headless run waits its turn, through a lock file that stays open while an
 /// operation runs (Windows lets go of it when a process ends, even when it crashes).
 /// </summary>
-internal sealed class OperationGate(string lockPath)
+/// <param name="lockPath">The lock file shared by every Media Directory process of this user.</param>
+/// <param name="knownProblem">Why that lock may not keep others out, known before any operation (see <see cref="DefaultLockProblem"/>).</param>
+internal sealed class OperationGate(string lockPath, string? knownProblem = null)
 {
     private readonly Lock _lock = new();
+    private bool _announced;
     private Turn? _running;
 
     /// <summary>The name of the lock file, always: whatever folder is chosen, it can never be one of the person's files.</summary>
@@ -21,6 +24,23 @@ internal sealed class OperationGate(string lockPath)
     /// MEDIADIRECTORY_LOCK_DIR variable, so they never wait for (or block) a window that is open.
     /// </summary>
     internal static string DefaultLockPath { get; set; } = LockPathFor(Environment.GetEnvironmentVariable("MEDIADIRECTORY_LOCK_DIR"));
+
+    /// <summary>
+    /// Why <see cref="DefaultLockPath"/> may not be the lock other processes use, or null: an account without a local app
+    /// data folder locks in the temporary folder, which a window or a run that has that folder does not look at.
+    /// </summary>
+    internal static string? DefaultLockProblem { get; set; } =
+        Environment.GetEnvironmentVariable("MEDIADIRECTORY_LOCK_DIR") is { Length: > 0 } dir && System.IO.Path.IsPathFullyQualified(dir)
+            ? null
+            : FallbackProblem(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    /// <summary>The warning for a lock in the temporary folder (see <see cref="UsualFolder"/>), or null when there is none.</summary>
+    internal static string? FallbackProblem(string localAppData) =>
+        System.IO.Path.IsPathFullyQualified(localAppData)
+            ? null
+            : $"This account has no local app data folder, so the lock file is in the temporary folder ({System.IO.Path.GetTempPath()}): " +
+              "another Media Directory window or a scheduled run that uses the usual folder cannot be seen. Operations still run " +
+              "one at a time here; do not start them in another window meanwhile.";
 
     /// <summary>
     /// The lock file in <paramref name="folder"/> when it is a full path (C:\..., \\server\...); otherwise the usual one in
@@ -46,7 +66,7 @@ internal sealed class OperationGate(string lockPath)
     /// <summary>
     /// Why other windows and scheduled runs cannot be kept out (the lock file cannot be used), or null. Set the first time.
     /// </summary>
-    public string? LockProblem { get; private set; }
+    public string? LockProblem { get; private set; } = knownProblem;
 
     /// <summary>
     /// Raised once, when <see cref="LockProblem"/> is first set, so the window can say it. It comes from <see cref="TryStart"/>,
@@ -86,7 +106,6 @@ internal sealed class OperationGate(string lockPath)
                 return null;
             }
 
-            string? problemBefore = LockProblem;
             if (!TryHold(activity, page, out FileStream? held))
             {
                 string other = ReadOther() is { Length: > 0 } text ? text : "Another operation";
@@ -97,12 +116,21 @@ internal sealed class OperationGate(string lockPath)
             BusyMessage = "";
             turn = new Turn(this, activity, page, held);
             _running = turn;
-            announce = problemBefore is null ? LockProblem : null;
+            announce = !_announced ? LockProblem : null;
+            _announced |= announce is not null;
         }
 
         if (announce is not null)
         {
-            LockUnavailable?.Invoke(this, announce);
+            try
+            {
+                LockUnavailable?.Invoke(this, announce);
+            }
+            catch
+            {
+                turn.Dispose(); // the caller never gets the turn: end it, or this window would refuse everything
+                throw;
+            }
         }
 
         return turn;
@@ -161,7 +189,9 @@ internal sealed class OperationGate(string lockPath)
         {
             using var stream = new FileStream(lockPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var reader = new StreamReader(stream, Encoding.UTF8);
-            return reader.ReadToEnd().Trim();
+            var text = new char[MaxLockText]; // ours is short; a huge file with the lock's name is not read whole
+            int read = reader.ReadBlock(text, 0, text.Length);
+            return new string(text, 0, read).Trim();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

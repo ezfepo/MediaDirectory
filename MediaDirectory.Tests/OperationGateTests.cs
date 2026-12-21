@@ -190,4 +190,48 @@ public sealed class OperationGateTests : IDisposable
         Assert.Equal(@"C:\Users\x\AppData\Local", OperationGate.UsualFolder(@"C:\Users\x\AppData\Local"));
         Assert.True(Path.IsPathFullyQualified(OperationGate.LockPathFor(null)));
     }
+
+    [Fact]
+    public void A_warning_that_fails_to_show_does_not_leave_the_turn_taken()
+    {
+        var gate = new OperationGate(LockPath, knownProblem: "the lock may not keep others out");
+        gate.LockUnavailable += (_, _) => throw new ObjectDisposedException("frmMain"); // the window is closing
+
+        Assert.Throws<ObjectDisposedException>(() => gate.TryStart("A sort", "Sort new files"));
+
+        Assert.Null(gate.Running);
+        using IDisposable? next = gate.TryStart("A video scan", "Compress videos"); // already warned: no second throw
+        Assert.NotNull(next);
+        next!.Dispose();
+        using IDisposable? other = new OperationGate(LockPath).TryStart("A headless sort", "a scheduled run"); // file let go
+        Assert.NotNull(other);
+    }
+
+    [Fact]
+    public void A_lock_in_the_temporary_folder_is_said_once_before_anything_runs()
+    {
+        Assert.Null(OperationGate.FallbackProblem(@"C:\Users\x\AppData\Local"));
+        string? problem = OperationGate.FallbackProblem("");
+        Assert.StartsWith("This account has no local app data folder", problem);
+
+        var gate = new OperationGate(LockPath, problem);
+        List<string> said = [];
+        gate.LockUnavailable += (_, p) => said.Add(p);
+        gate.TryStart("A sort", "Sort new files")!.Dispose();
+        gate.TryStart("A video scan", "Compress videos")!.Dispose();
+
+        Assert.Equal([problem!], said);
+        Assert.Equal(problem, gate.LockProblem);
+    }
+
+    [Fact]
+    public void A_huge_file_with_the_locks_name_is_not_read_whole_into_the_message()
+    {
+        File.WriteAllText(LockPath, new string('x', 200_000));
+        using IDisposable? holder = new OperationGate(LockPath).TryStart("A sort", "Sort new files");
+        var other = new OperationGate(LockPath);
+
+        Assert.Null(other.TryStart("A headless sort", "a scheduled run"));
+        Assert.True(other.BusyMessage.Length < 1000);
+    }
 }
