@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -27,6 +27,8 @@ internal sealed class OrganizeSummary
     public int Failed { get; set; }
     public int LibraryFiles { get; set; }
     public bool ClassifierUnavailable { get; set; }
+    /// <summary>Why the library hash cache could not be saved (null when it was); the moves are done either way.</summary>
+    public string? CacheNotSaved { get; set; }
     /// <summary>The run was cancelled; the files not reached yet are where they were.</summary>
     public bool Cancelled { get; set; }
 
@@ -89,8 +91,9 @@ internal static partial class MediaOrganizer
 
     private static readonly string[] NotClassifiableExtensions = [".3gp", ".mp4", ".mov", ".gif", ".dng"];
 
+    /// <summary>A photo or video this app handles; the compressor's temporary output is not one.</summary>
     public static bool IsSupported(string fileName) =>
-        SupportedExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant());
+        SupportedExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant()) && !VideoCompressor.IsTemporary(fileName);
 
     /// <summary>The same run as <see cref="SortAsync"/>, reporting plain messages (used by the headless mode).</summary>
     public static Task<OrganizeSummary> RunAsync(OrganizeOptions options, IProgress<string>? progress) =>
@@ -98,7 +101,7 @@ internal static partial class MediaOrganizer
 
     /// <summary>
     /// Sorts the folder; with <see cref="OrganizeOptions.DryRun"/> it only decides: nothing is moved, no folder is created
-    /// and no log is written (the library hash cache is still saved). Cancelling stops before the next file: the file being handled is finished, the files already
+    /// and no log is written, and the library hash cache is not saved either (a preview writes nothing). Cancelling stops before the next file: the file being handled is finished, the files already
     /// moved stay where they went (and are in the log), and the summary comes back with <see cref="OrganizeSummary.Cancelled"/>.
     /// </summary>
     public static async Task<OrganizeSummary> SortAsync(OrganizeOptions options, IProgress<SortProgress>? progress,
@@ -146,7 +149,10 @@ internal static partial class MediaOrganizer
         bool newLog = !File.Exists(logPath);
         await using StreamWriter? log = options.DryRun
             ? null
-            : new StreamWriter(logPath, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            : new StreamWriter(logPath, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true))
+            {
+                AutoFlush = true, // each move is on disk at once: a shutdown or a killed process loses no row
+            };
         if (log is not null && newLog)
         {
             await log.WriteLineAsync("date;file;destination;reason");
@@ -200,11 +206,30 @@ internal static partial class MediaOrganizer
         }
         finally
         {
-            cache?.Save();
+            if (!options.DryRun)
+            {
+                SaveCache(cache, summary);
+            }
         }
 
         progress?.Report(new SortProgress(SortStage.Sorting, summary.Processed, files.Length, null, lastMove, summary.Copy()));
         return summary;
+    }
+
+    /// <summary>
+    /// Saves the hash cache after a sort. It only speeds up the next run, so a failure (read-only library, file locked by
+    /// another run) is noted in the summary instead of hiding the result of the moves that were made.
+    /// </summary>
+    private static void SaveCache(HashCache? cache, OrganizeSummary summary)
+    {
+        try
+        {
+            cache?.Save();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            summary.CacheNotSaved = ex.Message;
+        }
     }
 
     private static SortDestination KindOf(string destination) => destination switch

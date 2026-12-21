@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 
 namespace MediaDirectory;
 
@@ -465,6 +465,11 @@ internal sealed class SortView : UserControl
             notes.Add("The memes and flyers check is not available on this Windows install, so it was skipped.");
         }
 
+        if (counts.CacheNotSaved is not null)
+        {
+            notes.Add($"The library hash cache could not be saved, so the next duplicate check will take longer ({counts.CacheNotSaved}).");
+        }
+
         _notes.Text = string.Join(Environment.NewLine, notes);
         _notes.Visible = notes.Count > 0;
     }
@@ -602,10 +607,18 @@ internal sealed class SortView : UserControl
         UpdateAcceptButton();
     }
 
+    /// <summary>
+    /// The options of the next run. After a preview, "Sort these files" repeats exactly what was previewed (folder, library
+    /// and checkboxes, even if Settings changed the library meanwhile), so the files go where the list showed.
+    /// </summary>
+    internal static OrganizeOptions NextOptions(OrganizeOptions? previewed, OrganizeOptions fromPage, bool preview) =>
+        (previewed ?? fromPage) with { DryRun = preview };
+
     /// <summary>Sorts or previews the folder in the box; after a preview, "Sort these files" sorts the same folder.</summary>
     private async Task RunAsync(bool preview)
     {
-        string directory = _preview is not null && _options is not null ? _options.Directory : _folder.Text.Trim();
+        OrganizeOptions? previewed = _preview is not null ? _options : null;
+        string directory = previewed?.Directory ?? _folder.Text.Trim();
         IWin32Window? owner = FindForm();
         if (directory.Length == 0 || !Directory.Exists(directory))
         {
@@ -613,8 +626,8 @@ internal sealed class SortView : UserControl
             return;
         }
 
-        string library = _settings.LibraryPath;
-        if (_duplicates.Checked && library.Length > 0 && !Directory.Exists(library))
+        string library = previewed?.LibraryDirectory ?? _settings.LibraryPath;
+        if ((previewed?.DetectDuplicates ?? _duplicates.Checked) && library.Length > 0 && !Directory.Exists(library))
         {
             MessageBox.Show(owner, $"The library folder {library} does not exist. Change it in Settings.", Product,
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -625,7 +638,8 @@ internal sealed class SortView : UserControl
         _save();
         RefreshRecentFolders();
 
-        _options = new OrganizeOptions(directory, library, _duplicates.Checked, _review.Checked, _classifier.Checked, _byMonth.Checked, preview);
+        _options = NextOptions(previewed,
+            new OrganizeOptions(directory, library, _duplicates.Checked, _review.Checked, _classifier.Checked, _byMonth.Checked), preview);
         var progress = new Progress<SortProgress>(ShowProgress);
         using var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;

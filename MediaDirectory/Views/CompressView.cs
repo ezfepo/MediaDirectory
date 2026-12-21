@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Data;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -816,7 +816,7 @@ internal sealed class CompressView : UserControl
             MarkFailed(failure);
         }
 
-        _failures = [.. result.Failures];
+        _failures = [.. result.Failures.Where(f => !f.OriginalMoved)]; // the source is gone: trying again cannot work
         ShowResult(result);
     }
 
@@ -865,9 +865,15 @@ internal sealed class CompressView : UserControl
         {
             lines.Add("Converted videos take about the same space as before; they now play everywhere.");
         }
-        if (r.Failures.Count > 0)
+        int moved = r.Failures.Count(f => f.OriginalMoved);
+        if (r.Failures.Count > moved)
         {
-            lines.Add($"{SortView.Plural(r.Failures.Count, "video")} could not be done and stayed as they were; the Status column says why.");
+            lines.Add($"{SortView.Plural(r.Failures.Count - moved, "video")} could not be done and stayed as they were; the Status column says why.");
+        }
+
+        if (moved > 0)
+        {
+            lines.Add($"{SortView.Plural(moved, "original")} could not be put back and {(moved == 1 ? "is" : "are")} only in {VideoCompressor.OriginalsFolder} now: move {(moved == 1 ? "it" : "them")} back by hand.");
         }
 
         if (r.NotTried > 0)

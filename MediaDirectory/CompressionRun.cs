@@ -1,10 +1,17 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 
 namespace MediaDirectory;
 
-/// <summary>A video that was left as it was, with a reason a person can act on and the technical detail.</summary>
-internal sealed record CompressFailure(VideoInfo Video, string Reason, string Detail);
+/// <summary>
+/// A video that was not done, with a reason a person can act on and the technical detail. Almost always it was left as it was;
+/// when <see cref="OriginalMoved"/> is true its original is in <see cref="VideoCompressor.OriginalsFolder"/> instead.
+/// </summary>
+internal sealed record CompressFailure(VideoInfo Video, string Reason, string Detail)
+{
+    /// <summary>The original went to the originals folder and could not be put back: the folder no longer has it.</summary>
+    public bool OriginalMoved => Reason == CompressionRun.OriginalMovedReason;
+}
 
 /// <summary>A video that was compressed or converted: where the new file is and its size.</summary>
 internal sealed record CompressedVideo(VideoInfo Video, string NewPath, long NewSize);
@@ -98,9 +105,13 @@ internal static class CompressionRun
         return new CompressionResult(videos.Count, done, failures, Cancelled: false);
     }
 
+    /// <summary>The reason given when the original is in the originals folder and the new copy did not take its place.</summary>
+    public const string OriginalMovedReason = "The original is now in _originals and the new copy could not take its place: move it back by hand";
+
     /// <summary>A reason a person can act on, from the exception <see cref="VideoCompressor.CompressAsync"/> threw.</summary>
     public static string Explain(Exception ex) => ex.Message switch
     {
+        var m when m.Contains("could not be put back") => OriginalMovedReason,
         var m when m.Contains("not smaller") => "Already efficient: the new copy was not smaller",
         var m when m.Contains("does not match") => "The new copy lost length or sound, so it was discarded",
         var m when m.Contains("disk space") => "Not enough free disk space",

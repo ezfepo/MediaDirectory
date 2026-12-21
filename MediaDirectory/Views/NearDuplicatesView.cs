@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 
 namespace MediaDirectory;
 
@@ -713,7 +713,7 @@ internal sealed class NearDuplicatesView : UserControl
                 : "Every move is in the move log, with the file it was a copy of.";
             _resultNotes.Visible = true;
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }

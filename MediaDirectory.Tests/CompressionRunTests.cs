@@ -1,4 +1,4 @@
-namespace MediaDirectory.Tests;
+﻿namespace MediaDirectory.Tests;
 
 [Collection(FfmpegSeamCollection.Name)]
 public class CompressionRunTests
@@ -116,9 +116,17 @@ public class CompressionRunTests
     [InlineData("_originals already holds x.mp4", "An original with this name is already in _originals")]
     [InlineData("x.mp4 already exists", "Another file with the new name already exists")]
     [InlineData("ffmpeg failed with code 1", "The encoder failed on this video")]
+    [InlineData(@"the original could not be put back and is now at D:\x\_originals\a.mp4", CompressionRun.OriginalMovedReason)]
     [InlineData("something else", "Could not be processed")]
     public void Explain_gives_a_reason_a_person_can_act_on(string message, string expected) =>
         Assert.Equal(expected, CompressionRun.Explain(new InvalidOperationException(message)));
+
+    [Fact]
+    public void Only_a_failure_whose_original_could_not_be_put_back_says_the_original_moved()
+    {
+        Assert.True(new CompressFailure(Info("a.mp4", 10), CompressionRun.OriginalMovedReason, "").OriginalMoved);
+        Assert.False(new CompressFailure(Info("a.mp4", 10), "Not enough free disk space", "").OriginalMoved);
+    }
 
     [Fact]
     public void ScanSummary_groups_the_videos_by_what_can_be_done()

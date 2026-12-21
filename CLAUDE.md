@@ -38,7 +38,9 @@ earliest). It does not recurse into subdirectories.
   current file, last move and a copy of the counts) and can be cancelled between files: the file in hand is finished,
   moved files stay and are logged, and the summary has `Cancelled`. Cancelled before the first file: no log.
   `OrganizeOptions.DryRun` (the "Preview only" button) makes the same decisions without moving, creating folders or
-  writing the log; `OrganizeSummary.Moves` lists every decision (file, destination, kind, reason), `MovesCsv` saves it.
+  writing the log or the hash cache; `OrganizeSummary.Moves` lists every decision (file, destination, kind, reason), `MovesCsv` saves it.
+  Each log row is flushed as it is written. A hash cache that cannot be saved is noted (`CacheNotSaved`), never an error.
+  The compressor's temporary `*.compressing.*` files are never sorted or indexed (`VideoCompressor.IsTemporary`).
   `RunAsync` is the same run with the old text messages (headless mode).
 - `MediaDirectory/ProgressEstimate.cs` — time left at the pace so far and durations in words.
 - `DuplicateFinder.cs` + `HashCache.cs` — exact duplicates by size then SHA-256, with a persistent hash cache

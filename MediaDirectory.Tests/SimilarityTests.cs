@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Imaging;
 
 namespace MediaDirectory.Tests;
@@ -1163,6 +1163,28 @@ public class ReviewedFolderTests
         string[] log = File.ReadAllLines(dir.Combine(SimilarFinder.LogFileName));
         Assert.Equal(2, log.Length); // header and one row
         Assert.EndsWith(dir.Combine(SimilarFinder.SimilarFolder, "IMG-20230115-WA0001.jpg"), log[1]);
+    }
+
+    [Fact]
+    public void MoveCopies_closes_its_log_when_cancelled()
+    {
+        using var dir = new TempFolder();
+        string keeper = dir.Write("2023-01-15/IMG_1.jpg", "big");
+        var first = new SimilarCandidate(keeper, dir.Write("2023-01-15/IMG-20230115-WA0001.jpg", "small"), 2, 3, 5, 4000, 3000, 1600, 1200, IsVideo: false);
+        var second = first with { CopyPath = dir.Write("2023-01-15/IMG-20230115-WA0002.jpg", "small") };
+        using var cancellation = new CancellationTokenSource();
+
+        Assert.Throws<OperationCanceledException>(() => SimilarFinder.MoveCopies(dir.Path, [first, second],
+            new SyncProgress(_ => cancellation.Cancel()), cancellation.Token));
+
+        Assert.True(File.Exists(second.CopyPath));
+        using var log = new FileStream(dir.Combine(SimilarFinder.LogFileName), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.Equal(2, new StreamReader(log).ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
+    private sealed class SyncProgress(Action<string> report) : IProgress<string>
+    {
+        public void Report(string value) => report(value);
     }
 
     [Fact]

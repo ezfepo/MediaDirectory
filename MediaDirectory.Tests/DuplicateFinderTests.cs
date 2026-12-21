@@ -1,4 +1,4 @@
-namespace MediaDirectory.Tests;
+﻿namespace MediaDirectory.Tests;
 
 public class DuplicateFinderTests
 {
@@ -18,6 +18,28 @@ public class DuplicateFinderTests
         Assert.Equal(1 + 1, finder.LibraryFileCount);
         Assert.Equal(original, finder.FindDuplicate(incoming));
     }
+
+    [Fact]
+    public void The_compressors_temporary_output_is_not_a_library_file()
+    {
+        using var dir = new TempFolder();
+        dir.Write("lib/2020/clip.compressing.mp4", "same bytes");
+        string incoming = dir.Write("lib/new.mp4", "same bytes");
+
+        DuplicateFinder finder = Create(dir, dir.Combine("lib"), incoming);
+
+        Assert.Equal(0, finder.LibraryFileCount); // the incoming file is not counted, and the temporary one is skipped
+        Assert.Null(finder.FindDuplicate(incoming));
+    }
+
+    [Theory]
+    [InlineData("clip.mp4", true)]
+    [InlineData("clip.compressing.mp4", false)]
+    [InlineData(@"C:\x\CLIP.Compressing.MOV", false)]
+    [InlineData("compressing.mp4", true)]
+    [InlineData("notes.txt", false)]
+    public void IsSupported_leaves_out_the_compressors_temporary_files(string name, bool expected) =>
+        Assert.Equal(expected, MediaOrganizer.IsSupported(name));
 
     [Fact]
     public void Same_size_but_different_content_is_not_a_duplicate()

@@ -1,4 +1,4 @@
-namespace MediaDirectory.Tests;
+﻿namespace MediaDirectory.Tests;
 
 public class SortProgressTests
 {
@@ -202,5 +202,86 @@ public class SortProgressTests
         Assert.Equal(
             ["file;destination;reason", "a.jpg;2020-05-05;earliest date", "\"b;c.jpg\";_review;\"no EXIF; \"\"low\"\" resolution\""],
             csv.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+    }
+    [Fact]
+    public async Task The_compressors_temporary_output_is_never_sorted()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        dir.Write("clip.compressing.mp4", "being written by ffmpeg");
+
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(Options(dir.Path), null);
+
+        Assert.Equal("a.jpg", Assert.Single(summary.Moves).FileName);
+        Assert.True(File.Exists(dir.Combine("clip.compressing.mp4")));
+    }
+
+    [Fact]
+    public async Task Each_move_is_in_the_log_on_disk_before_the_next_file()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        dir.WriteJpeg("b.jpg", 4032, 3024, "Canon", "EOS", "2021:06:06 10:00:00", "b");
+        List<string[]> seen = [];
+        var steps = new Steps(p =>
+        {
+            if (p.Stage == SortStage.Sorting && p.CurrentFile is not null)
+            {
+                using var stream = new FileStream(dir.Combine(MediaOrganizer.LogFileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(stream);
+                seen.Add(reader.ReadToEnd().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+            }
+        });
+
+        await MediaOrganizer.SortAsync(Options(dir.Path), steps);
+
+        Assert.Equal([1, 2], seen.Select(lines => lines.Length)); // a killed process would lose no row already moved
+        Assert.Contains(";2020-05-05;", seen[1][1]);
+    }
+
+    [Fact]
+    public async Task A_preview_does_not_save_the_library_hash_cache()
+    {
+        using var temp = new TempFolder();
+        string library = temp.Combine("library");
+        temp.Write("library/2018-01-01/old.jpg", "the same picture");
+        temp.Write("library/inbox/a-copy.jpg", "the same picture");
+
+        OrganizeSummary preview = await MediaOrganizer.SortAsync(
+            Options(temp.Combine("library", "inbox"), library, duplicates: true) with { DryRun = true }, null);
+
+        Assert.Equal(1, preview.Duplicates);
+        Assert.False(File.Exists(Path.Combine(library, HashCache.FileName)));
+    }
+
+    [Fact]
+    public async Task A_sort_whose_hash_cache_cannot_be_saved_still_reports_its_moves()
+    {
+        using var temp = new TempFolder();
+        string library = temp.Combine("library");
+        temp.Write("library/2018-01-01/old.jpg", "the same picture");
+        temp.Write("library/inbox/a-copy.jpg", "the same picture");
+
+        OrganizeSummary summary;
+        // Another run holding the cache's temporary file, as a read-only library would refuse it.
+        using (new FileStream(Path.Combine(library, HashCache.FileName + ".tmp"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            summary = await MediaOrganizer.SortAsync(Options(temp.Combine("library", "inbox"), library, duplicates: true), null);
+        }
+
+        Assert.Equal(1, summary.Duplicates);
+        Assert.NotNull(summary.CacheNotSaved);
+        Assert.True(File.Exists(temp.Combine("library", "inbox", MediaOrganizer.DuplicatesFolder, "a-copy.jpg")));
+    }
+
+    [Fact]
+    public void Sorting_after_a_preview_repeats_what_was_previewed()
+    {
+        var previewed = new OrganizeOptions(@"D:\Inbox", @"D:\Pictures", true, true, false, GroupByMonth: true, DryRun: true);
+        var page = new OrganizeOptions(@"D:\Other", @"E:\NewLibrary", false, false, true);
+
+        Assert.Equal(previewed with { DryRun = false }, SortView.NextOptions(previewed, page, preview: false));
+        Assert.Equal(page with { DryRun = true }, SortView.NextOptions(null, page, preview: true));
+        Assert.Equal(page, SortView.NextOptions(null, page, preview: false));
     }
 }

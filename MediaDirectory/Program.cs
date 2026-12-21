@@ -1,4 +1,4 @@
-namespace MediaDirectory;
+﻿namespace MediaDirectory;
 
 internal static class Program
 {
@@ -59,7 +59,8 @@ internal static class Program
                 $"Moved to date folders: {s.Dated}",
                 $"Left in place: {s.LeftInPlace}",
                 $"Errors: {s.Failed}",
-                s.ClassifierUnavailable ? "Classifier not available" : ""));
+                s.ClassifierUnavailable ? "Classifier not available" : "",
+                s.CacheNotSaved is null ? "" : $"Hash cache not saved: {s.CacheNotSaved}"));
             return 0;
         }
         catch (Exception ex)

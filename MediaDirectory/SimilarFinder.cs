@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 
 namespace MediaDirectory;
@@ -140,44 +140,65 @@ internal static class SimilarFinder
         StreamWriter? log = null;
         int moved = 0;
         int failed = 0;
-        foreach (SimilarCandidate c in list)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath) || SimilarityRules.IsInReviewedFolder(c.CopyPath))
+            foreach (SimilarCandidate c in list)
             {
-                failed++;
-                continue;
-            }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath) || SimilarityRules.IsInReviewedFolder(c.CopyPath))
+                {
+                    failed++;
+                    continue;
+                }
 
-            log ??= OpenLog(root);
-            string destination;
+                log ??= OpenLog(root);
+                string destination;
+                try
+                {
+                    destination = MoveToSimilarFolder(c.CopyPath, Path.Combine(root, SimilarFolder));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    failed++; // locked or no permission: it stays where it is
+                    continue;
+                }
+
+                try
+                {
+                    log.WriteLine(Row(c, destination));
+                    log.Flush();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    try
+                    {
+                        File.Move(destination, c.CopyPath); // back where it was, so no move goes unrecorded
+                    }
+                    catch (Exception undo) when (undo is IOException or UnauthorizedAccessException)
+                    {
+                        throw new IOException($"Could not write {LogFileName}, and {c.CopyPath} could not be moved back: it is at {destination}.", ex);
+                    }
+
+                    throw new IOException($"Could not write {LogFileName}; {c.CopyPath} was left where it was.", ex);
+                }
+
+                moved++;
+                movedFiles?.Add(c);
+                progress?.Report($"Moved {moved}");
+            }
+        }
+        finally
+        {
             try
             {
-                destination = MoveToSimilarFolder(c.CopyPath, Path.Combine(root, SimilarFolder));
+                log?.Dispose(); // also when cancelled or stopped by an error
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                failed++; // locked or no permission: it stays where it is
-                continue;
+                // the row that failed is still buffered; every logged move was flushed already
             }
-
-            try
-            {
-                log.WriteLine(Row(c, destination));
-                log.Flush();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                File.Move(destination, c.CopyPath); // back where it was, so no move goes unrecorded
-                throw new IOException($"Could not write {LogFileName}; {c.CopyPath} was left where it was.", ex);
-            }
-
-            moved++;
-            movedFiles?.Add(c);
-            progress?.Report($"Moved {moved}");
         }
 
-        log?.Dispose();
         return (moved, failed);
     }
 

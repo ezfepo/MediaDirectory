@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -54,6 +54,13 @@ internal static class VideoCompressor
     public const double DefaultMbps = 6;
 
     private const string TempMarker = ".compressing";
+
+    /// <summary>
+    /// True for the compressor's own temporary output (<c>name.compressing.mp4</c>), being written or left behind:
+    /// it is never a video of the person's, so sorting and the duplicate check leave it alone.
+    /// </summary>
+    public static bool IsTemporary(string path) =>
+        System.IO.Path.GetFileNameWithoutExtension(path).EndsWith(TempMarker, StringComparison.OrdinalIgnoreCase);
     private const int AudioKbps = 128;
 
     /// <summary>Free space that must be left over besides what a copy is expected to take.</summary>
@@ -163,7 +170,7 @@ internal static class VideoCompressor
         return Directory.EnumerateFiles(root, "*", options).Where(f =>
             Extensions.Contains(System.IO.Path.GetExtension(f).ToLowerInvariant()) &&
             !f.Contains(originals, StringComparison.OrdinalIgnoreCase) &&
-            !System.IO.Path.GetFileNameWithoutExtension(f).EndsWith(TempMarker, StringComparison.OrdinalIgnoreCase));
+            !IsTemporary(f));
     }
 
     public static async Task<List<VideoInfo>> ScanAsync(
