@@ -262,6 +262,44 @@ internal static partial class MediaOrganizer
         }
     }
 
+    /// <summary>
+    /// Why the classifier sends a picture to <see cref="ClassifiedFolder"/>, or null when it does not. Kept apart from the
+    /// WinRT classifier so the rule can be tested with made-up results.
+    /// </summary>
+    internal static string? ClassifiedReason(ClassifierResult? classification, MediaMetadata metadata) => classification switch
+    {
+        // Text rules are for WhatsApp/downloaded images: in camera photos, signs and posters
+        // in the scene fool OCR, so photos with camera EXIF never go out by text.
+        { IsFlyerOrMeme: true } when !metadata.HasCameraInfo => $"classifier: {classification}",
+        // Only landscape screen shapes: portrait ones go to review (cropped real photos look like that too).
+        { FaceCount: 0 } when SuspicionRules.LooksLikeScreenshot(metadata) && !SuspicionRules.IsPortrait(metadata) =>
+            $"screenshot shape ({metadata.Width}x{metadata.Height}); {classification}",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Changes the review reasons with what the classifier saw (null when it did not run): faces outweigh weak signals;
+    /// a faceless portrait screen shape, or some text without faces and without camera EXIF, is a reason of its own.
+    /// </summary>
+    internal static void AdjustForClassifier(List<SuspicionReason> reasons, ClassifierResult? classification, MediaMetadata metadata)
+    {
+        if (classification is { FaceCount: > 0 })
+        {
+            reasons.RemoveAll(r => r.WeakSignal);
+        }
+
+        if (classification is { FaceCount: 0 } &&
+            SuspicionRules.IsPortrait(metadata) && SuspicionRules.LooksLikeScreenshot(metadata))
+        {
+            reasons.Add(new($"portrait screenshot shape ({metadata.Width}x{metadata.Height})", WeakSignal: false));
+        }
+
+        if (classification is { IsInTextGreyZone: true } && !metadata.HasCameraInfo)
+        {
+            reasons.Add(new($"some text and no faces ({classification.TextCharacters} characters)", WeakSignal: false));
+        }
+    }
+
     private static async Task<(string Destination, string Reason)> ProcessFileAsync(
         string root, string filePath, OrganizeOptions options,
         DuplicateFinder? duplicates, ContentClassifier? classifier, OrganizeSummary summary)
@@ -285,18 +323,7 @@ internal static partial class MediaOrganizer
         if (classifier is not null && !NotClassifiableExtensions.Contains(extension))
         {
             classification = await classifier.AnalyzeAsync(filePath);
-            string? classifiedReason = classification switch
-            {
-                // Text rules are for WhatsApp/downloaded images: in camera photos, signs and posters
-                // in the scene fool OCR, so photos with camera EXIF never go out by text.
-                { IsFlyerOrMeme: true } when !metadata.HasCameraInfo => $"classifier: {classification}",
-                // Only landscape screen shapes: portrait ones go to review (cropped real photos look like that too).
-                { FaceCount: 0 } when SuspicionRules.LooksLikeScreenshot(metadata) && !SuspicionRules.IsPortrait(metadata) =>
-                    $"screenshot shape ({metadata.Width}x{metadata.Height}); {classification}",
-                _ => null,
-            };
-
-            if (classifiedReason is not null)
+            if (ClassifiedReason(classification, metadata) is { } classifiedReason)
             {
                 string moved = MoveToFolder(filePath, Path.Combine(root, ClassifiedFolder), options.DryRun);
                 Relocate(duplicates, filePath, moved, options.DryRun);
@@ -309,21 +336,7 @@ internal static partial class MediaOrganizer
         if (options.FlagSuspicious && !RawExtensions.Contains(extension))
         {
             List<SuspicionReason> reasons = SuspicionRules.GetReasons(fileName, isVideo, metadata);
-            if (classification is { FaceCount: > 0 })
-            {
-                reasons.RemoveAll(r => r.WeakSignal);
-            }
-
-            if (classification is { FaceCount: 0 } &&
-                SuspicionRules.IsPortrait(metadata) && SuspicionRules.LooksLikeScreenshot(metadata))
-            {
-                reasons.Add(new($"portrait screenshot shape ({metadata.Width}x{metadata.Height})", WeakSignal: false));
-            }
-
-            if (classification is { IsInTextGreyZone: true } && !metadata.HasCameraInfo)
-            {
-                reasons.Add(new($"some text and no faces ({classification.TextCharacters} characters)", WeakSignal: false));
-            }
+            AdjustForClassifier(reasons, classification, metadata);
 
             if (reasons.Count > 0)
             {
@@ -408,7 +421,7 @@ internal static partial class MediaOrganizer
     // signal can be wrong on its own (see CLAUDE.md). Dates before 2000 are ignored (blank 1980 file
     // times, unset camera clocks). When the processed folder is a year folder (e.g. C:\Photos\2025),
     // the earliest date inside that year wins over older ones outside it, if there is one.
-    private static (DateTime Date, string? Note) GetEarliestDate(string root, string filePath, string fileName, DateTime? exifDate)
+    internal static (DateTime Date, string? Note) GetEarliestDate(string root, string filePath, string fileName, DateTime? exifDate)
     {
         List<(DateTime Date, string Source)> candidates =
         [

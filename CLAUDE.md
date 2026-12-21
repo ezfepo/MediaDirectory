@@ -43,6 +43,8 @@ earliest). It does not recurse into subdirectories.
   The compressor's temporary `*.compressing.*` files are never sorted or indexed (`VideoCompressor.IsTemporary`).
   `RunAsync` is the same run with the old text messages (headless mode).
 - `MediaDirectory/ProgressEstimate.cs` — time left at the pace so far and durations in words.
+- `Wording.cs` (counts and sizes in words) and `SortReport.cs` (notes and one-line summary of a sort) hold the page texts
+  outside the forms; `CompressionResult` builds the compression result title, notes and the list for "Try again".
 - `DuplicateFinder.cs` + `HashCache.cs` — exact duplicates by size then SHA-256, with a persistent hash cache
   stored as `_hash-cache.tsv` in the library root (re-read and merged on save).
 - `SuspicionRules.cs` — cheap heuristics that send files to `_review`. A WhatsApp name is neutral;
@@ -110,7 +112,9 @@ dotnet publish MediaDirectory/MediaDirectory.csproj -c Release   # output: artif
 ```
 
 Tests: `dotnet test MediaDirectory.slnx` (add `--settings coverage.runsettings --collect:"XPlat Code Coverage"` for coverage).
-The WinRT classifier and the forms are not covered; the rest of the logic is. `VideoCompressor` is tested against a fake
+The WinRT classifier and the forms are not covered; the rest of the logic is. What the sort does with the classifier's
+findings is (`MediaOrganizer.ClassifiedReason` / `AdjustForClassifier`, tested with made-up `ClassifierResult`s). Keep page
+texts and decisions in non-UI classes so they can be tested. `VideoCompressor` is tested against a fake
 ffmpeg/ffprobe (`FakeFfmpeg` swaps the `ProbeOutput` and `EncoderRun` seams, so those tests do not run in parallel); only the
 code that starts the real processes is left uncovered.
 

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace MediaDirectory.Tests;
 
@@ -24,6 +24,9 @@ public sealed class FakeFfmpeg : IDisposable
 
     /// <summary>Number of times ffmpeg ran, and the arguments of each run.</summary>
     public List<List<string>> Runs { get; } = [];
+
+    /// <summary>Runs after each fake encode, with the path ffmpeg wrote.</summary>
+    public Action<string>? AfterEncode { get; set; }
 
     /// <summary>When set, runs before this number (1-based) throw an <see cref="InvalidDataException"/>.</summary>
     public int FailRunsBefore { get; set; }
@@ -56,6 +59,7 @@ public sealed class FakeFfmpeg : IDisposable
 
             progress?.Report(0.5);
             File.WriteAllBytes(arguments[^1], new byte[OutputBytes]);
+            AfterEncode?.Invoke(arguments[^1]);
             return Task.CompletedTask;
         };
     }
@@ -426,6 +430,24 @@ public class VideoCompressorCompressTests
         Assert.Equal(9000, size);
         Assert.Equal("copy", fake.Runs.Single()[fake.Runs.Single().IndexOf("-c:v") + 1]);
         Assert.True(File.Exists(BackupOf(dir, "clip.mov")));
+    }
+
+    [Fact]
+    public async Task When_the_new_copy_cannot_take_its_place_the_original_is_put_back()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg();
+        string source = WriteOriginal(dir, "old/clip.avi");
+        // Another program saves a clip.mp4 while ffmpeg works: the new copy cannot be moved there.
+        fake.AfterEncode = _ => File.WriteAllText(dir.Combine("old", "clip.mp4"), "someone else's file");
+
+        await Assert.ThrowsAsync<IOException>(() => Compress(Info(source, 5000), dir));
+
+        Assert.Equal(5000, new FileInfo(source).Length);
+        Assert.Equal(OldTime, File.GetLastWriteTimeUtc(source));
+        Assert.False(File.Exists(BackupOf(dir, "old/clip.avi")));
+        Assert.Equal("someone else's file", File.ReadAllText(dir.Combine("old", "clip.mp4")));
+        Assert.False(File.Exists(dir.Combine("old", "clip.compressing.mp4")));
     }
 
     [Fact]

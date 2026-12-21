@@ -30,6 +30,48 @@ internal sealed record CompressionResult(int Selected, IReadOnlyList<CompressedV
     public bool AnyConverted => Done.Any(d => d.Video.State == VideoState.Convert) || Failures.Any(f => f.Video.State == VideoState.Convert);
 
     public int NotTried => Selected - Done.Count - Failures.Count;
+
+    /// <summary>The ones "Try again" offers: not those whose original is gone from the folder, which cannot be tried again.</summary>
+    public IReadOnlyList<CompressFailure> Retryable => [.. Failures.Where(f => !f.OriginalMoved)];
+
+    /// <summary>"Cancelled: 2 of 5 videos compressed" ("done" when a conversion was part of it).</summary>
+    public string Title =>
+        (Cancelled ? "Cancelled: " : "") + $"{Done.Count} of {Wording.Plural(Selected, "video")} {(AnyConverted ? "done" : "compressed")}";
+
+    /// <summary>The lines under the title: where the originals are and what deleting them frees, conversions, failures, the rest.</summary>
+    public IReadOnlyList<string> Notes()
+    {
+        List<string> lines = [];
+        if (Done.Count > 0)
+        {
+            lines.Add(Saved > 0
+                ? $"The originals are in {VideoCompressor.OriginalsFolder}: deleting it frees about {Wording.SizeText(Saved)} from this run. Play a few videos first, that cannot be undone."
+                : $"The originals are in {VideoCompressor.OriginalsFolder}.");
+        }
+
+        if (AnyConverted)
+        {
+            lines.Add("Converted videos take about the same space as before; they now play everywhere.");
+        }
+
+        int moved = Failures.Count(f => f.OriginalMoved);
+        if (Failures.Count > moved)
+        {
+            lines.Add($"{Wording.Plural(Failures.Count - moved, "video")} could not be done and stayed as they were; the Status column says why.");
+        }
+
+        if (moved > 0)
+        {
+            lines.Add($"{Wording.Plural(moved, "original")} could not be put back and {(moved == 1 ? "is" : "are")} only in {VideoCompressor.OriginalsFolder} now: move {(moved == 1 ? "it" : "them")} back by hand.");
+        }
+
+        if (NotTried > 0)
+        {
+            lines.Add($"{Wording.Plural(NotTried, "video")} not tried.");
+        }
+
+        return lines;
+    }
 }
 
 /// <summary>How the videos of a scan split up, for the tiles above the list.</summary>

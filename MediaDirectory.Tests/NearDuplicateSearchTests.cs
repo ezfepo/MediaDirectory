@@ -185,5 +185,5 @@ public class NearDuplicatesViewTests
     [InlineData(1_048_576, "1.0 MB")]
     [InlineData(3_300_000, "3.1 MB")]
     public void FileSize_uses_kilobytes_below_a_megabyte(long bytes, string expected) =>
-        Assert.Equal(expected, NearDuplicatesView.FileSize(bytes));
+        Assert.Equal(expected, Wording.FileSize(bytes));
 }

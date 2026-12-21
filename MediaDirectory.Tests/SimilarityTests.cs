@@ -494,6 +494,30 @@ public class SimilarFinderTests
         Assert.True(File.Exists(dir.Combine(SimilarFinder.LogFileName)));
     }
 
+    [Fact]
+    public void Cache_lines_with_broken_hashes_or_details_are_read_again()
+    {
+        using var dir = new TempFolder();
+        Scene(dir.Combine("2020/IMG_0412.jpg"), 1600, 1200);
+        Scene(dir.Combine("2020/IMG-20200101-WA0001.jpg"), 400, 300);
+        SimilarFinder.Run(new SimilarOptions(dir.Path, MoveCopies: false), null);
+        string cache = dir.Combine(SimilarFinder.CacheFileName);
+        string[] lines = File.ReadAllLines(cache);
+        Assert.Equal(3, lines.Length);
+        string[] first = lines[1].Split('\t');
+        string[] second = lines[2].Split('\t');
+        first[6] = "not-a-number," + first[6];
+        second[7] = "@@not base64@@";
+        File.WriteAllLines(cache, [lines[0], string.Join('\t', first), string.Join('\t', second)]);
+
+        SimilarSummary again = SimilarFinder.Run(new SimilarOptions(dir.Path, MoveCopies: false), null);
+
+        Assert.Equal((2, 1), (again.ImagesScanned, again.Matches.Count));
+        string rewritten = File.ReadAllText(cache);
+        Assert.DoesNotContain("not-a-number", rewritten);
+        Assert.DoesNotContain("@@", rewritten);
+    }
+
     /// <summary>A valid detail picture for a cache line.</summary>
     private static readonly string Detail = Convert.ToBase64String(new byte[ImageHash.DetailSide * ImageHash.DetailSide]);
 
@@ -812,6 +836,77 @@ public class VideoSimilarityTests
             VideoSimilarSummary second = await VideoSimilarity.RunAsync(new VideoSimilarOptions(dir.Path, MoveCopies: false), null);
             Assert.Equal((1, 1), (second.VideosScanned, second.Unreadable));
             Assert.All(grabbed, path => Assert.Equal(bad, path));
+        }
+        finally
+        {
+            VideoSimilarity.FrameGrabber = original;
+        }
+    }
+
+    [Fact]
+    public async Task A_video_ffprobe_cannot_read_or_with_a_wrong_sized_frame_is_unreadable()
+    {
+        using var dir = new TempFolder();
+        string noProbe = dir.Write("2020/VID_0001.mp4", new byte[4000]);
+        string badFrame = dir.Write("2020/VID_0002.mp4", new byte[3000]);
+        using var fake = new FakeFfmpeg();
+        fake.Probes[noProbe] = "not json";
+        fake.Probes[badFrame] = FakeFfmpeg.ProbeJson(30);
+        var grabbed = new System.Collections.Concurrent.ConcurrentBag<string>();
+
+        Func<string, double, CancellationToken, Task<byte[]?>> original = VideoSimilarity.FrameGrabber;
+        VideoSimilarity.FrameGrabber = (path, _, _) =>
+        {
+            grabbed.Add(path);
+            return Task.FromResult<byte[]?>(new byte[10]);
+        };
+        try
+        {
+            VideoSimilarSummary summary = await VideoSimilarity.RunAsync(new VideoSimilarOptions(dir.Path, MoveCopies: false), null);
+
+            Assert.Equal((0, 2), (summary.VideosScanned, summary.Unreadable));
+            Assert.All(grabbed, path => Assert.Equal(badFrame, path)); // the one ffprobe could not read was never opened
+        }
+        finally
+        {
+            VideoSimilarity.FrameGrabber = original;
+        }
+    }
+
+    [Fact]
+    public async Task Video_cache_lines_with_broken_frames_are_read_again()
+    {
+        using var dir = new TempFolder();
+        string big = dir.Write("2020/VID_0001.mp4", new byte[4000]);
+        string small = dir.Write("2020/VID-20200101-WA0001.mp4", new byte[500]);
+        using var fake = new FakeFfmpeg();
+        fake.Probes[big] = FakeFfmpeg.ProbeJson(30, width: 1920, height: 1080);
+        fake.Probes[small] = FakeFfmpeg.ProbeJson(30, width: 848, height: 480);
+        var grabbed = new System.Collections.Concurrent.ConcurrentBag<string>();
+
+        Func<string, double, CancellationToken, Task<byte[]?>> original = VideoSimilarity.FrameGrabber;
+        VideoSimilarity.FrameGrabber = (path, _, _) =>
+        {
+            grabbed.Add(path);
+            return Task.FromResult<byte[]?>(Frame(Scene));
+        };
+        try
+        {
+            await VideoSimilarity.RunAsync(new VideoSimilarOptions(dir.Path, MoveCopies: false), null);
+            string cache = dir.Combine(VideoSimilarity.CacheFileName);
+            string[] lines = File.ReadAllLines(cache);
+            Assert.Equal(3, lines.Length);
+            string[] first = lines[1].Split('\t');
+            string[] second = lines[2].Split('\t');
+            first[7] = "x," + first[7]; // a hash that is not a number
+            second[7] = "1,2|3,4|5,6"; // three frames, but not 8 orientations each
+            File.WriteAllLines(cache, [lines[0], string.Join('\t', first), string.Join('\t', second)]);
+            grabbed.Clear();
+
+            VideoSimilarSummary again = await VideoSimilarity.RunAsync(new VideoSimilarOptions(dir.Path, MoveCopies: false), null);
+
+            Assert.Single(again.Matches);
+            Assert.Equal(new[] { big, small }.Order(StringComparer.OrdinalIgnoreCase), grabbed.Distinct().Order(StringComparer.OrdinalIgnoreCase));
         }
         finally
         {
@@ -1163,6 +1258,73 @@ public class ReviewedFolderTests
         string[] log = File.ReadAllLines(dir.Combine(SimilarFinder.LogFileName));
         Assert.Equal(2, log.Length); // header and one row
         Assert.EndsWith(dir.Combine(SimilarFinder.SimilarFolder, "IMG-20230115-WA0001.jpg"), log[1]);
+    }
+
+    [Fact]
+    public void MoveCopies_leaves_a_locked_copy_where_it_is()
+    {
+        using var dir = new TempFolder();
+        string keeper = dir.Write("2023-01-15/IMG_1.jpg", "big");
+        string copy = dir.Write("2023-01-15/IMG-20230115-WA0001.jpg", "small");
+
+        (int, int) result;
+        using (new FileStream(copy, FileMode.Open, FileAccess.Read, FileShare.None)) // open in a viewer
+        {
+            result = SimilarFinder.MoveCopies(dir.Path, [new SimilarCandidate(keeper, copy, 2, 3, 5, 4000, 3000, 1600, 1200, IsVideo: false)], null);
+        }
+
+        Assert.Equal((0, 1), result);
+        Assert.True(File.Exists(copy));
+        Assert.False(File.Exists(dir.Combine(SimilarFinder.SimilarFolder, "IMG-20230115-WA0001.jpg")));
+    }
+
+    /// <summary>A log whose writes fail, as on a full disk or a pulled USB drive; <paramref name="onFail"/> runs first.</summary>
+    private sealed class FailingStream(Action? onFail = null) : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count) => Fail();
+
+        public override void Write(ReadOnlySpan<byte> buffer) => Fail();
+
+        private void Fail()
+        {
+            onFail?.Invoke();
+            throw new IOException("the disk is full");
+        }
+    }
+
+    [Fact]
+    public void MoveCopies_moves_a_copy_back_when_its_log_row_cannot_be_written()
+    {
+        using var dir = new TempFolder();
+        string keeper = dir.Write("2023-01-15/IMG_1.jpg", "big");
+        string copy = dir.Write("2023-01-15/IMG-20230115-WA0001.jpg", "small");
+
+        IOException error = Assert.Throws<IOException>(() => SimilarFinder.MoveCopies(dir.Path,
+            [new SimilarCandidate(keeper, copy, 2, 3, 5, 4000, 3000, 1600, 1200, IsVideo: false)], null,
+            openLog: _ => new StreamWriter(new FailingStream())));
+
+        Assert.Contains("was left where it was", error.Message);
+        Assert.Equal("small", File.ReadAllText(copy));
+        Assert.False(File.Exists(dir.Combine(SimilarFinder.SimilarFolder, "IMG-20230115-WA0001.jpg")));
+    }
+
+    [Fact]
+    public void MoveCopies_says_where_a_copy_is_when_it_cannot_be_moved_back_either()
+    {
+        using var dir = new TempFolder();
+        string keeper = dir.Write("2023-01-15/IMG_1.jpg", "big");
+        string copy = dir.Write("2023-01-15/IMG-20230115-WA0001.jpg", "small");
+        string moved = dir.Combine(SimilarFinder.SimilarFolder, "IMG-20230115-WA0001.jpg");
+        // Something takes the copy's old name before it can go back.
+        var log = new FailingStream(() => File.WriteAllText(copy, "a new file"));
+
+        IOException error = Assert.Throws<IOException>(() => SimilarFinder.MoveCopies(dir.Path,
+            [new SimilarCandidate(keeper, copy, 2, 3, 5, 4000, 3000, 1600, 1200, IsVideo: false)], null,
+            openLog: _ => new StreamWriter(log)));
+
+        Assert.Contains($"it is at {moved}", error.Message);
+        Assert.Equal("small", File.ReadAllText(moved)); // nothing lost
+        Assert.Equal("a new file", File.ReadAllText(copy)); // nothing overwritten
     }
 
     [Fact]

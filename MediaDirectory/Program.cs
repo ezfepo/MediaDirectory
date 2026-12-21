@@ -86,7 +86,7 @@ internal static class Program
             }
 
             VideoSimilarSummary? v = null;
-            if (videos && VideoCompressor.IsToolAvailable())
+            if (videos && NearDuplicateSearch.VideoToolAvailable())
             {
                 v = VideoSimilarity.RunAsync(new VideoSimilarOptions(directory, move), new FileProgress(progressPath)).GetAwaiter().GetResult();
                 if (!move && v.Matches.Count > 0)

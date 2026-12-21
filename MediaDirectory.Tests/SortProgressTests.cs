@@ -284,4 +284,32 @@ public class SortProgressTests
         Assert.Equal(page with { DryRun = true }, SortView.NextOptions(null, page, preview: true));
         Assert.Equal(page, SortView.NextOptions(null, page, preview: false));
     }
+    [Fact]
+    public async Task Cancelling_before_the_start_without_the_duplicate_check_moves_nothing_and_writes_no_log()
+    {
+        using var dir = new TempFolder();
+        string photo = dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(Options(dir.Path), null, cancellation.Token);
+
+        Assert.True(summary.Cancelled);
+        Assert.Empty(summary.Moves);
+        Assert.True(File.Exists(photo));
+        Assert.False(File.Exists(dir.Combine(MediaOrganizer.LogFileName)));
+    }
+
+    [Fact]
+    public void A_file_without_any_valid_date_is_dated_today_and_says_so()
+    {
+        using var dir = new TempFolder();
+        string scan = dir.Write("scan.jpg", "no metadata at all");
+        TempFolder.SetAllTimes(scan, new DateTime(1995, 1, 1)); // before 2000: ignored like any wrong date
+
+        // Called directly: in a real sort, reading the file first makes its last-access time today, which is then the earliest.
+        (DateTime date, string? note) = MediaOrganizer.GetEarliestDate(dir.Path, scan, "scan.jpg", new DateTime(2150, 1, 1));
+
+        Assert.Equal((DateTime.Today, "no valid date (used today)"), (date, note));
+    }
 }

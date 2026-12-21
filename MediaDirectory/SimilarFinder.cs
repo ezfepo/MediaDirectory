@@ -128,8 +128,10 @@ internal static class SimilarFinder
     /// written (open in Excel, for instance) nothing is moved and an <see cref="IOException"/> says why. If a row still cannot
     /// be written, that file is moved back and the run stops with the same exception.
     /// </remarks>
+    /// <param name="openLog">Opens the move log for a root; tests pass a log that fails. Defaults to the real file.</param>
     public static (int Moved, int Failed) MoveCopies(string root, IEnumerable<SimilarCandidate> candidates,
-        IProgress<string>? progress, CancellationToken cancellationToken = default, ICollection<SimilarCandidate>? movedFiles = null)
+        IProgress<string>? progress, CancellationToken cancellationToken = default, ICollection<SimilarCandidate>? movedFiles = null,
+        Func<string, StreamWriter>? openLog = null)
     {
         List<SimilarCandidate> list = [.. candidates];
         if (list.Count == 0)
@@ -151,7 +153,7 @@ internal static class SimilarFinder
                     continue;
                 }
 
-                log ??= OpenLog(root);
+                log ??= (openLog ?? OpenLog)(root);
                 string destination;
                 try
                 {

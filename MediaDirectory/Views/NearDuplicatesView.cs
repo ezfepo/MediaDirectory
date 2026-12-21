@@ -556,7 +556,7 @@ internal sealed class NearDuplicatesView : UserControl
 
         if (result.Unreadable > 0)
         {
-            notes.Add($"{SortView.Plural(result.Unreadable, "file")} could not be read (damaged, or a format this Windows cannot open).");
+            notes.Add($"{Wording.Plural(result.Unreadable, "file")} could not be read (damaged, or a format this Windows cannot open).");
         }
 
         _resultNotes.Text = string.Join(Environment.NewLine, notes);
@@ -602,15 +602,12 @@ internal sealed class NearDuplicatesView : UserControl
 
     private string Describe(SimilarCandidate c) => string.Join(Environment.NewLine,
         $"Kept:  {Relative(c.KeeperPath)}",
-        $"       {c.KeeperWidth}x{c.KeeperHeight}, {FileSize(c.KeeperSize)}",
+        $"       {c.KeeperWidth}x{c.KeeperHeight}, {Wording.FileSize(c.KeeperSize)}",
         $"Copy:  {Relative(c.CopyPath)}",
-        $"       {c.CopyWidth}x{c.CopyHeight}, {FileSize(c.CopySize)}",
+        $"       {c.CopyWidth}x{c.CopyHeight}, {Wording.FileSize(c.CopySize)}",
         $"Difference: {c.Distance} of 64" + (c.IsVideo ? " (worst of 3 frames)" : ""));
 
     private string Relative(string path) => Path.GetRelativePath(_root, path);
-
-    internal static string FileSize(long bytes) =>
-        bytes >= 1_048_576 ? $"{bytes / 1_048_576.0:0.0} MB" : $"{Math.Max(1, (bytes + 512) / 1024)} KB";
 
     /// <summary>Shows all the rows, or only the pictures or the videos.</summary>
     private void Filter(bool? videos)
@@ -692,7 +689,7 @@ internal sealed class NearDuplicatesView : UserControl
             return;
         }
 
-        if (MessageBox.Show(FindForm(), $"Move {SortView.Plural(rows.Count, "file")} to {Path.Combine(_root, SimilarFinder.SimilarFolder)}? Nothing is deleted.",
+        if (MessageBox.Show(FindForm(), $"Move {Wording.Plural(rows.Count, "file")} to {Path.Combine(_root, SimilarFinder.SimilarFolder)}? Nothing is deleted.",
                 Product, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
         {
             return;
@@ -707,10 +704,7 @@ internal sealed class NearDuplicatesView : UserControl
             // Off the UI thread, so the window keeps painting while hundreds of files move.
             string root = _root;
             (int moved, int failed) = await Task.Run(() => SimilarFinder.MoveCopies(root, candidates, progress, movedFiles: movedFiles));
-            _resultTitle.Text = $"Moved {SortView.Plural(moved, "file")} to {SimilarFinder.SimilarFolder}";
-            _resultNotes.Text = failed > 0
-                ? $"{SortView.Plural(failed, "file")} not moved: missing, kept file gone, locked or in a reviewed folder. The move log says which."
-                : "Every move is in the move log, with the file it was a copy of.";
+            (_resultTitle.Text, _resultNotes.Text) = NearDuplicateSearch.DescribeMove(moved, failed);
             _resultNotes.Visible = true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

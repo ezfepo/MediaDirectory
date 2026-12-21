@@ -499,7 +499,7 @@ internal sealed class CompressView : UserControl
             _scanBar.Indeterminate = p.Total == 0;
             _scanBar.Maximum = Math.Max(1, p.Total);
             _scanBar.Value = p.Done;
-            _scanTitle.Text = p.Total == 0 ? "No videos found" : $"Reading {p.Done} of {SortView.Plural(p.Total, "video")}";
+            _scanTitle.Text = p.Total == 0 ? "No videos found" : $"Reading {p.Done} of {Wording.Plural(p.Total, "video")}";
         });
 
         using var cancellation = new CancellationTokenSource();
@@ -559,7 +559,7 @@ internal sealed class CompressView : UserControl
     private void ShowSummary()
     {
         ScanSummary s = ScanSummary.Of(_videos);
-        _candidatesTile.Set(s.Candidates, s.Candidates > 0 ? $"saves about {SizeText(s.PossibleSaving)}" : "nothing to save");
+        _candidatesTile.Set(s.Candidates, s.Candidates > 0 ? $"saves about {Wording.SizeText(s.PossibleSaving)}" : "nothing to save");
         _convertTile.Set(s.ToConvert, "old formats");
         _smallTile.Set(s.AlreadySmall, "nothing to gain");
         _skippedTile.Set(s.Skipped, "HDR or unreadable");
@@ -680,7 +680,7 @@ internal sealed class CompressView : UserControl
         long estimated = selected.Sum(v => v.EstimatedSize);
         _totals.Text = selected.Count == 0
             ? "Check the videos to compress or convert."
-            : $"Checked: {SortView.Plural(selected.Count, "video")}, {SizeText(size)} → about {SizeText(estimated)} (saves {SizeText(size - estimated)}).";
+            : $"Checked: {Wording.Plural(selected.Count, "video")}, {Wording.SizeText(size)} → about {Wording.SizeText(estimated)} (saves {Wording.SizeText(size - estimated)}).";
         if (_table.DefaultView.Count < _table.Rows.Count)
         {
             _totals.Text += $"  Showing {_table.DefaultView.Count} of {_table.Rows.Count}.";
@@ -695,7 +695,7 @@ internal sealed class CompressView : UserControl
 
         _clearFilters.Visible = _table.DefaultView.Count < _table.Rows.Count;
         UpdateSpace(selected);
-        _compress.Text = selected.Count == 0 ? "Compress" : $"Compress {SortView.Plural(selected.Count, "video")}";
+        _compress.Text = selected.Count == 0 ? "Compress" : $"Compress {Wording.Plural(selected.Count, "video")}";
         _compress.Enabled = selected.Count > 0 && !IsBusy;
     }
 
@@ -712,17 +712,17 @@ internal sealed class CompressView : UserControl
         string drive = Path.GetPathRoot(_root)!;
         if (selected.Count == 0)
         {
-            _space.Text = $"Free on {drive}: {SizeText(free)}.";
+            _space.Text = $"Free on {drive}: {Wording.SizeText(free)}.";
             _space.ForeColor = Theme.Muted;
             return;
         }
 
         long required = VideoCompressor.RequiredSpace(selected);
         bool enough = free >= required;
-        _space.Text = $"Space needed while working: about {SizeText(required)}. Free on {drive}: {SizeText(free)}. " +
+        _space.Text = $"Space needed while working: about {Wording.SizeText(required)}. Free on {drive}: {Wording.SizeText(free)}. " +
             (enough
-                ? $"Enough: about {SizeText(free - selected.Sum(v => v.EstimatedSize))} will remain free."
-                : $"Not enough: {SizeText(required - free)} short. Check fewer videos or free some space.");
+                ? $"Enough: about {Wording.SizeText(free - selected.Sum(v => v.EstimatedSize))} will remain free."
+                : $"Not enough: {Wording.SizeText(required - free)} short. Check fewer videos or free some space.");
         _space.ForeColor = enough ? Theme.Good : Color.Firebrick;
     }
 
@@ -749,8 +749,8 @@ internal sealed class CompressView : UserControl
         int converting = selected.Count(v => v.State == VideoState.Convert);
         string what = string.Join(" and ", new[]
         {
-            selected.Count > converting ? $"compress {SortView.Plural(selected.Count - converting, "video")}" : null,
-            converting > 0 ? $"convert {SortView.Plural(converting, "video")} to mp4" : null,
+            selected.Count > converting ? $"compress {Wording.Plural(selected.Count - converting, "video")}" : null,
+            converting > 0 ? $"convert {Wording.Plural(converting, "video")} to mp4" : null,
         }.OfType<string>());
         string question =
             $"{char.ToUpperInvariant(what[0])}{what[1..]}?{Environment.NewLine}{Environment.NewLine}" +
@@ -816,7 +816,7 @@ internal sealed class CompressView : UserControl
             MarkFailed(failure);
         }
 
-        _failures = [.. result.Failures.Where(f => !f.OriginalMoved)]; // the source is gone: trying again cannot work
+        _failures = [.. result.Retryable];
         ShowResult(result);
     }
 
@@ -829,7 +829,7 @@ internal sealed class CompressView : UserControl
 
         _currentIndex = p.Index;
         bool convert = p.Video.State == VideoState.Convert;
-        _progressTitle.Text = $"{(convert ? "Converting" : "Compressing")} {p.Index + 1} of {SortView.Plural(p.Count, "video")}";
+        _progressTitle.Text = $"{(convert ? "Converting" : "Compressing")} {p.Index + 1} of {Wording.Plural(p.Count, "video")}";
         _progressDetail.Text = $"{Path.GetRelativePath(_root, p.Video.Path)}{(fast ? " (fast mode)" : "")}. " +
             "The PC stays awake until this ends. Cancel stops this video and keeps its original.";
         _bar.Indeterminate = false;
@@ -851,37 +851,8 @@ internal sealed class CompressView : UserControl
     {
         _bar.Indeterminate = false;
         _timeLeft.Text = "";
-        string verb = r.AnyConverted ? "done" : "compressed";
-        _progressTitle.Text = (r.Cancelled ? "Cancelled: " : "") + $"{r.Done.Count} of {SortView.Plural(r.Selected, "video")} {verb}";
-        List<string> lines = [];
-        if (r.Done.Count > 0)
-        {
-            lines.Add(r.Saved > 0
-                ? $"The originals are in {VideoCompressor.OriginalsFolder}: deleting it frees about {SizeText(r.Saved)} from this run. Play a few videos first, that cannot be undone."
-                : $"The originals are in {VideoCompressor.OriginalsFolder}.");
-        }
-
-        if (r.AnyConverted)
-        {
-            lines.Add("Converted videos take about the same space as before; they now play everywhere.");
-        }
-        int moved = r.Failures.Count(f => f.OriginalMoved);
-        if (r.Failures.Count > moved)
-        {
-            lines.Add($"{SortView.Plural(r.Failures.Count - moved, "video")} could not be done and stayed as they were; the Status column says why.");
-        }
-
-        if (moved > 0)
-        {
-            lines.Add($"{SortView.Plural(moved, "original")} could not be put back and {(moved == 1 ? "is" : "are")} only in {VideoCompressor.OriginalsFolder} now: move {(moved == 1 ? "it" : "them")} back by hand.");
-        }
-
-        if (r.NotTried > 0)
-        {
-            lines.Add($"{SortView.Plural(r.NotTried, "video")} not tried.");
-        }
-
-        _progressDetail.Text = string.Join(Environment.NewLine, lines);
+        _progressTitle.Text = r.Title;
+        _progressDetail.Text = string.Join(Environment.NewLine, r.Notes());
         _resultLinks.Visible = true;
         _showFailed.Visible = r.Failures.Count > 0;
         _openOriginals.Visible = Directory.Exists(Path.Combine(_root, VideoCompressor.OriginalsFolder));
@@ -978,10 +949,6 @@ internal sealed class CompressView : UserControl
     private static extern uint SetThreadExecutionState(uint flags);
 
     private static double Megabytes(long bytes) => Math.Round(bytes / 1048576.0, 1);
-
-    /// <summary>"850 MB" below a gigabyte, "12.4 GB" above.</summary>
-    internal static string SizeText(long bytes) =>
-        bytes >= 1_073_741_824 ? $"{bytes / 1073741824.0:N1} GB" : $"{Math.Round(bytes / 1048576.0):N0} MB";
 
     /// <summary>A group of videos: how many, a short note and a link that shows only them.</summary>
     private sealed class Tile

@@ -121,6 +121,54 @@ public class CompressionRunTests
     public void Explain_gives_a_reason_a_person_can_act_on(string message, string expected) =>
         Assert.Equal(expected, CompressionRun.Explain(new InvalidOperationException(message)));
 
+    private static CompressedVideo Done(string name, long before, long after, VideoState state = VideoState.Candidate) =>
+        new(Info(name, before, state), name, after);
+
+    private static CompressFailure Failed(string name, string reason = "Not enough free disk space", VideoState state = VideoState.Candidate) =>
+        new(Info(name, 100, state), reason, "");
+
+    [Fact]
+    public void A_finished_run_says_how_much_deleting_the_originals_frees()
+    {
+        var result = new CompressionResult(2, [Done("a.mp4", 300_000_000, 100_000_000), Done("b.mp4", 200_000_000, 50_000_000)], [], Cancelled: false);
+
+        Assert.Equal("2 of 2 videos compressed", result.Title);
+        Assert.Equal(
+            ["The originals are in _originals: deleting it frees about 334 MB from this run. Play a few videos first, that cannot be undone."],
+            result.Notes());
+        Assert.Empty(result.Retryable);
+    }
+
+    [Fact]
+    public void A_cancelled_run_with_a_failed_conversion_says_done_and_counts_every_kind()
+    {
+        var result = new CompressionResult(5,
+            [Done("a.avi", 100, 120, VideoState.Convert)],
+            [Failed("b.mp4"), Failed("c.mpg", CompressionRun.OriginalMovedReason, VideoState.Convert), Failed("d.mp4", CompressionRun.OriginalMovedReason)],
+            Cancelled: true);
+
+        Assert.Equal("Cancelled: 1 of 5 videos done", result.Title);
+        Assert.Equal(
+        [
+            "The originals are in _originals.",
+            "Converted videos take about the same space as before; they now play everywhere.",
+            "1 video could not be done and stayed as they were; the Status column says why.",
+            "2 originals could not be put back and are only in _originals now: move them back by hand.",
+            "1 video not tried.",
+        ], result.Notes());
+        Assert.Equal(["b.mp4"], result.Retryable.Select(f => f.Video.Path));
+    }
+
+    [Fact]
+    public void One_original_that_could_not_be_put_back_is_named_in_the_singular()
+    {
+        var result = new CompressionResult(1, [], [Failed("a.mp4", CompressionRun.OriginalMovedReason)], Cancelled: false);
+
+        Assert.True(result.AnyConverted is false);
+        Assert.Equal("0 of 1 video compressed", result.Title);
+        Assert.Equal(["1 original could not be put back and is only in _originals now: move it back by hand."], result.Notes());
+    }
+
     [Fact]
     public void Only_a_failure_whose_original_could_not_be_put_back_says_the_original_moved()
     {
@@ -177,5 +225,5 @@ public class CompressViewTests
     [InlineData(900_000_000, "858 MB")]
     [InlineData(13_314_398_618, "12.4 GB")]
     public void SizeText_uses_megabytes_below_a_gigabyte(long bytes, string expected) =>
-        Assert.Equal(expected, CompressView.SizeText(bytes));
+        Assert.Equal(expected, Wording.SizeText(bytes));
 }

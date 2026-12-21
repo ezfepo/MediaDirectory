@@ -445,31 +445,7 @@ internal sealed class SortView : UserControl
         _reviewTile.Show(counts.Review, null, _options?.FlagSuspicious ?? true);
         _classifiedTile.Show(counts.Classified, null, _options?.UseClassifier ?? true);
 
-        List<string> notes = [];
-        if (counts.LeftInPlace > 0)
-        {
-            notes.Add(_options is { DryRun: true }
-                ? $"{Plural(counts.LeftInPlace, "file")} would be left in place: a file with the same name is already in its day folder."
-                : $"{Plural(counts.LeftInPlace, "file")} left in place: a file with the same name is already in its day folder.");
-        }
-
-        if (counts.Failed > 0)
-        {
-            notes.Add(_options is { DryRun: true }
-                ? $"{Plural(counts.Failed, "file")} could not be read; the list says why."
-                : $"{Plural(counts.Failed, "file")} could not be handled; the run log says why.");
-        }
-
-        if (counts.ClassifierUnavailable)
-        {
-            notes.Add("The memes and flyers check is not available on this Windows install, so it was skipped.");
-        }
-
-        if (counts.CacheNotSaved is not null)
-        {
-            notes.Add($"The library hash cache could not be saved, so the next duplicate check will take longer ({counts.CacheNotSaved}).");
-        }
-
+        IReadOnlyList<string> notes = SortReport.Notes(counts, preview: _options is { DryRun: true });
         _notes.Text = string.Join(Environment.NewLine, notes);
         _notes.Visible = notes.Count > 0;
     }
@@ -493,14 +469,14 @@ internal sealed class SortView : UserControl
         _bar.Value = summary.Processed;
         _timeLeft.Text = "";
         _progressTitle.Text = summary.Cancelled
-            ? $"Cancelled after {summary.Processed} of {Plural(summary.Total, "file")}"
+            ? $"Cancelled after {summary.Processed} of {Wording.Plural(summary.Total, "file")}"
             : summary.Total == 0
                 ? "No photos or videos in this folder"
-                : $"Done: {Plural(summary.Total, "file")} in {ProgressEstimate.Duration(elapsed)}";
+                : $"Done: {Wording.Plural(summary.Total, "file")} in {ProgressEstimate.Duration(elapsed)}";
         _current.Font = Theme.Small;
         _current.Text = summary.Cancelled && summary.Total > summary.Processed
-            ? $"{Plural(summary.Total - summary.Processed, "file")} not reached: still in the folder."
-            : summary.LibraryFiles > 0 ? $"Compared with {Plural(summary.LibraryFiles, "library file")}." : "";
+            ? $"{Wording.Plural(summary.Total - summary.Processed, "file")} not reached: still in the folder."
+            : summary.LibraryFiles > 0 ? $"Compared with {Wording.Plural(summary.LibraryFiles, "library file")}." : "";
         _openLog.Visible = File.Exists(LogPath());
         ShowCounts(summary);
         _intro.Text = summary.Cancelled ? $"Stopped sorting {_options?.Directory}." : $"Sorted {_options?.Directory}.";
@@ -517,10 +493,10 @@ internal sealed class SortView : UserControl
         _bar.Value = summary.Processed;
         _timeLeft.Text = "";
         _progressTitle.Text = summary.Cancelled
-            ? $"Preview stopped after {summary.Processed} of {Plural(summary.Total, "file")}. Nothing was moved."
+            ? $"Preview stopped after {summary.Processed} of {Wording.Plural(summary.Total, "file")}. Nothing was moved."
             : summary.Total == 0
                 ? "No photos or videos in this folder"
-                : $"Preview of {Plural(summary.Total, "file")} in {ProgressEstimate.Duration(elapsed)}. Nothing was moved.";
+                : $"Preview of {Wording.Plural(summary.Total, "file")} in {ProgressEstimate.Duration(elapsed)}. Nothing was moved.";
         _current.Font = Theme.Small;
         _current.Text = "Sort these files to do it for real; the files are looked at again then.";
         _openLog.Visible = false;
@@ -657,7 +633,7 @@ internal sealed class SortView : UserControl
             }
 
             _settings.LastSortTime = DateTime.Now;
-            _settings.LastSortSummary = ShortSummary(summary);
+            _settings.LastSortSummary = SortReport.ShortSummary(summary);
             _save();
             ShowFinished(summary, clock.Elapsed);
         }
@@ -712,34 +688,6 @@ internal sealed class SortView : UserControl
         {
             MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-    }
-
-    internal static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
-
-    internal static string ShortSummary(OrganizeSummary s)
-    {
-        List<string> parts = [$"{s.Dated} sorted"];
-        if (s.Duplicates > 0)
-        {
-            parts.Add($"{s.Duplicates} duplicates");
-        }
-
-        if (s.Review + s.Classified > 0)
-        {
-            parts.Add($"{s.Review + s.Classified} set aside to review");
-        }
-
-        if (s.Failed > 0)
-        {
-            parts.Add($"{s.Failed} errors");
-        }
-
-        if (s.Cancelled)
-        {
-            parts.Add("cancelled");
-        }
-
-        return string.Join(", ", parts);
     }
 
     /// <summary>One destination: its folder name, how many files went there and a link to open it.</summary>

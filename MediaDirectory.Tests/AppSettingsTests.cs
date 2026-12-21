@@ -183,12 +183,12 @@ public class SortSummaryTests
     [Fact]
     public void Short_summary_lists_only_what_happened()
     {
-        Assert.Equal("12 sorted", SortView.ShortSummary(new OrganizeSummary { Dated = 12 }));
+        Assert.Equal("12 sorted", SortReport.ShortSummary(new OrganizeSummary { Dated = 12 }));
         Assert.Equal("226 sorted, 12 duplicates, 16 set aside to review, 1 errors",
-            SortView.ShortSummary(new OrganizeSummary { Dated = 226, Duplicates = 12, Review = 11, Classified = 5, Failed = 1 }));
+            SortReport.ShortSummary(new OrganizeSummary { Dated = 226, Duplicates = 12, Review = 11, Classified = 5, Failed = 1 }));
     }
 
     [Fact]
     public void Short_summary_says_when_the_run_was_cancelled() =>
-        Assert.Equal("2 sorted, cancelled", SortView.ShortSummary(new OrganizeSummary { Dated = 2, Cancelled = true }));
+        Assert.Equal("2 sorted, cancelled", SortReport.ShortSummary(new OrganizeSummary { Dated = 2, Cancelled = true }));
 }

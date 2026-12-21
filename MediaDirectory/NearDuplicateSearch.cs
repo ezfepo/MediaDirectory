@@ -1,4 +1,4 @@
-namespace MediaDirectory;
+﻿namespace MediaDirectory;
 
 /// <summary>Which files a near-duplicate search looks at.</summary>
 internal enum NearDuplicateMedia { Pictures, Videos, Both }
@@ -91,12 +91,12 @@ internal static class NearDuplicateSearch
         List<string> read = [];
         if (IncludesPictures(media))
         {
-            read.Add(Plural(result.PicturesScanned, "picture"));
+            read.Add(Wording.Plural(result.PicturesScanned, "picture"));
         }
 
         if (IncludesVideos(media) && !result.VideosSkipped)
         {
-            read.Add(Plural(result.VideosScanned, "video"));
+            read.Add(Wording.Plural(result.VideosScanned, "video"));
         }
 
         string among = read.Count == 0 ? "" : " among " + string.Join(" and ", read);
@@ -108,5 +108,12 @@ internal static class NearDuplicateSearch
         };
     }
 
-    private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+    /// <summary>The title and note after moving the checked copies to <see cref="SimilarFinder.SimilarFolder"/>.</summary>
+    public static (string Title, string Note) DescribeMove(int moved, int failed) =>
+    (
+        $"Moved {Wording.Plural(moved, "file")} to {SimilarFinder.SimilarFolder}",
+        failed > 0
+            ? $"{Wording.Plural(failed, "file")} not moved: missing, kept file gone, locked or in a reviewed folder. The move log says which."
+            : "Every move is in the move log, with the file it was a copy of."
+    );
 }

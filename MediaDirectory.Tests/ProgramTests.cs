@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 
 namespace MediaDirectory.Tests;
 
@@ -84,5 +84,101 @@ public class ProgramTests
 
         Assert.True(File.Exists(dir.Combine("2019-03", "2019-03-04", "p.jpg")));
         Assert.Equal(0, Directory.Exists(dir.Combine(MediaOrganizer.ReviewFolder)) ? 1 : 0);
+    }
+    [Fact]
+    public void A_sort_that_fails_writes_the_error_and_returns_one()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("p.jpg", 4032, 3024, "Canon", "EOS", "2019:03:04 10:00:00");
+        int code;
+        using (new FileStream(dir.Combine(MediaOrganizer.LogFileName), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            code = RunProgram("--dir", dir.Path, "--no-classifier", "--no-duplicates");
+        }
+
+        Assert.Equal(1, code);
+        Assert.Contains("ERROR:", File.ReadAllText(dir.Combine("_mediadirectory-progress.txt")));
+        Assert.True(File.Exists(dir.Combine("p.jpg"))); // nothing moved without its log
+    }
+
+    [Fact]
+    public void A_similar_search_that_fails_writes_the_error_and_returns_one()
+    {
+        using var dir = new TempFolder();
+        Scene(dir.Combine("2020", "IMG_0412.jpg"), 1600, 1200);
+        Scene(dir.Combine("2020", "IMG-20200101-WA0001.jpg"), 400, 300);
+        int code;
+        using (new FileStream(dir.Combine("_similar-report.csv"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            code = RunProgram("--dir", dir.Path, "--similar");
+        }
+
+        Assert.Equal(1, code);
+        Assert.Contains("ERROR:", File.ReadAllText(dir.Combine("_mediadirectory-progress.txt")));
+    }
+}
+
+/// <summary>Headless near-duplicate search of videos, through the ffmpeg seams.</summary>
+[Collection(FfmpegSeamCollection.Name)]
+public sealed class ProgramVideoTests : IDisposable
+{
+    private readonly Func<bool> _toolAvailable = NearDuplicateSearch.VideoToolAvailable;
+    private readonly Func<string, double, CancellationToken, Task<byte[]?>> _frameGrabber = VideoSimilarity.FrameGrabber;
+
+    public void Dispose()
+    {
+        NearDuplicateSearch.VideoToolAvailable = _toolAvailable;
+        VideoSimilarity.FrameGrabber = _frameGrabber;
+    }
+
+    private static int RunProgram(params string[] args) =>
+        (int)typeof(Program).GetMethod("Main", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [args])!;
+
+    // A bright block over a grey band and a dark rest: clear contrast, the same in every frame.
+    private static byte[] Frame()
+    {
+        int side = VideoFingerprint.FrameSide;
+        var frame = new byte[side * side];
+        for (int y = 0; y < side; y++)
+        {
+            for (int x = 0; x < side; x++)
+            {
+                frame[y * side + x] = (byte)(x < side / 2 && y < side / 3 ? 230 : y < 2 * side / 3 ? 128 : 20);
+            }
+        }
+
+        return frame;
+    }
+
+    [Fact]
+    public void Videos_are_skipped_and_said_so_without_ffmpeg()
+    {
+        using var dir = new TempFolder();
+        dir.Write("2020/VID_0001.mp4", new byte[4000]);
+        NearDuplicateSearch.VideoToolAvailable = () => false;
+
+        Assert.Equal(0, RunProgram("--dir", dir.Path, "--similar", "--similar-videos"));
+
+        Assert.Contains("Videos skipped: ffmpeg was not found.", File.ReadAllText(dir.Combine("_mediadirectory-progress.txt")));
+    }
+
+    [Fact]
+    public void Videos_are_searched_and_reported_with_ffmpeg()
+    {
+        using var dir = new TempFolder();
+        string big = dir.Write("2020/VID_0001.mp4", new byte[4000]);
+        string small = dir.Write("2020/VID-20200101-WA0001.mp4", new byte[500]);
+        using var fake = new FakeFfmpeg();
+        fake.Probes[big] = FakeFfmpeg.ProbeJson(30, width: 1920, height: 1080);
+        fake.Probes[small] = FakeFfmpeg.ProbeJson(30, width: 848, height: 480);
+        NearDuplicateSearch.VideoToolAvailable = () => true;
+        VideoSimilarity.FrameGrabber = (_, _, _) => Task.FromResult<byte[]?>(Frame());
+
+        Assert.Equal(0, RunProgram("--dir", dir.Path, "--similar", "--similar-videos"));
+
+        Assert.Contains("Videos read: 2; unreadable: 0; lesser copies: 1; moved: 0; errors: 0",
+            File.ReadAllText(dir.Combine("_mediadirectory-progress.txt")));
+        Assert.True(File.Exists(small));
+        Assert.True(File.Exists(dir.Combine(VideoSimilarity.ReportFileName)));
     }
 }
