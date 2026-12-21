@@ -229,7 +229,8 @@ internal static class SimilarFinder
             bool isNew = !File.Exists(path) || new FileInfo(path).Length == 0;
             // Unbuffered: a row that fails is not kept in memory to be written later, after its file was moved back.
             var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 1);
-            var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew));
+            // A buffer far longer than any row: each row reaches the file in one write, never half of it.
+            var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew), bufferSize: 65536);
             if (isNew)
             {
                 writer.WriteLine("kept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions;moved_to");

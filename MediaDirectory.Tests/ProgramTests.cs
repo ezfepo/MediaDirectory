@@ -2,6 +2,8 @@
 
 namespace MediaDirectory.Tests;
 
+/// <summary>Headless runs take the operation lock, so they share a collection with the other headless tests.</summary>
+[Collection(FfmpegSeamCollection.Name)]
 public class ProgramTests
 {
     // Program.Main is private; with arguments it runs headless and never opens a window.
@@ -85,6 +87,29 @@ public class ProgramTests
         Assert.True(File.Exists(dir.Combine("2019-03", "2019-03-04", "p.jpg")));
         Assert.Equal(0, Directory.Exists(dir.Combine(MediaOrganizer.ReviewFolder)) ? 1 : 0);
     }
+    [Fact]
+    public void A_sort_stopped_by_its_log_does_not_report_success()
+    {
+        Assert.Equal(0, Program.ExitCode(new OrganizeSummary { Dated = 3 }));
+        Assert.Equal(1, Program.ExitCode(new OrganizeSummary { Dated = 3, LogFailed = "disk full" }));
+    }
+
+    [Fact]
+    public void A_headless_run_waits_its_turn_while_another_operation_runs()
+    {
+        using var dir = new TempFolder();
+        string photo = dir.WriteJpeg("p.jpg", 4032, 3024, "Canon", "EOS", "2019:03:04 10:00:00");
+        using IDisposable? window = new OperationGate(OperationGate.DefaultLockPath).TryStart("A video compression", "Compress videos");
+        Assert.NotNull(window);
+
+        int code = RunProgram("--dir", dir.Path, "--no-classifier", "--no-duplicates");
+
+        Assert.Equal(3, code);
+        Assert.True(File.Exists(photo));
+        Assert.Contains("BUSY: A video compression (Compress videos) is running in another Media Directory window",
+            File.ReadAllText(dir.Combine("_mediadirectory-progress.txt")));
+    }
+
     [Fact]
     public void A_sort_that_fails_writes_the_error_and_returns_one()
     {

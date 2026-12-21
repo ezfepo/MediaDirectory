@@ -471,7 +471,31 @@ public class VideoCompressorCompressTests
 
         Assert.Equal(5000, new FileInfo(source).Length);
         Assert.False(File.Exists(BackupOf(dir, "clip.mp4")));
-        Assert.Empty(File.ReadAllLines(dir.Combine(VideoCompressor.CompressedListFileName)));
+        Assert.False(File.Exists(dir.Combine(VideoCompressor.CompressedListFileName))); // never recorded
+    }
+
+    [Fact]
+    public async Task When_the_record_cannot_be_written_the_original_goes_back_and_nothing_changed()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg { OutputBytes = 700 };
+        string source = WriteOriginal(dir, "clip.mp4");
+        string list = dir.Write(VideoCompressor.CompressedListFileName, "");
+        FileStream? excel = null;
+        fake.AfterEncode = _ => excel ??= new FileStream(list, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() => Compress(Info(source, 5000), dir));
+        }
+        finally
+        {
+            excel?.Dispose();
+        }
+
+        Assert.Equal(5000, new FileInfo(source).Length);
+        Assert.Equal(OldTime, File.GetLastWriteTimeUtc(source));
+        Assert.False(File.Exists(BackupOf(dir, "clip.mp4")));
+        Assert.Equal(0, new FileInfo(list).Length);
     }
 
     [Fact]

@@ -347,19 +347,21 @@ internal static class VideoCompressor
                 throw new IOException($"{OriginalsFolder} already holds an original with this name");
             }
 
-            // Recorded before anything moves: if the list cannot be written, the video is left alone. When the swap fails
-            // afterwards and the original is back in its place, the record is taken out again.
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(backup)!);
+            File.Move(source, backup); // never overwrites: an existing backup makes this fail
+
+            // Recorded once the original is set aside, never before: a crash in between leaves an original that is not
+            // recorded (a duplicate missed later), never a record whose original stayed in the folder (which would send
+            // that only copy to _duplicates). If the list cannot be written, the original goes back and nothing changed.
             string list = System.IO.Path.Combine(listRoot, CompressedListFileName);
             string record = $"{video.Size}\t{hash}\t{source}";
-            File.AppendAllText(list, record + Environment.NewLine, Encoding.UTF8);
             try
             {
-                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(backup)!);
-                File.Move(source, backup); // never overwrites: an existing backup makes this fail
+                File.AppendAllText(list, record + Environment.NewLine, Encoding.UTF8);
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                ForgetCompressed(list, record);
+                PutBack(backup, source, ex);
                 throw;
             }
 
@@ -369,16 +371,7 @@ internal static class VideoCompressor
             }
             catch (Exception ex)
             {
-                try
-                {
-                    File.Move(backup, source);
-                }
-                catch (Exception undo) when (undo is IOException or UnauthorizedAccessException)
-                {
-                    // The original is in the originals folder, so its record stays true.
-                    throw new IOException($"the original could not be put back and is now at {backup}", ex);
-                }
-
+                PutBack(backup, source, ex); // when it cannot, the original is in the originals folder and its record stays true
                 ForgetCompressed(list, record);
                 throw;
             }
@@ -391,30 +384,58 @@ internal static class VideoCompressor
         }
     }
 
-    /// <summary>
-    /// Takes the last copy of <paramref name="record"/> out of the compressed-originals list, after a compression that did
-    /// not happen. Best effort: a record left behind is harmless, because the duplicate check never matches a file against
-    /// the record of its own path.
-    /// </summary>
-    internal static void ForgetCompressed(string list, string record)
+    /// <summary>Moves the original back from the originals folder, or says where it is when it cannot.</summary>
+    private static void PutBack(string backup, string source, Exception cause)
     {
         try
         {
-            List<string> lines = [.. File.ReadAllLines(list, Encoding.UTF8)];
-            int index = lines.FindLastIndex(l => l.TrimStart('\uFEFF') == record);
-            if (index < 0)
+            File.Move(backup, source);
+        }
+        catch (Exception undo) when (undo is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"the original could not be put back and is now at {backup}", cause);
+        }
+    }
+
+    /// <summary>
+    /// Takes the last copy of <paramref name="record"/> out of the compressed-originals list, after a compression that did
+    /// not happen; tried a few times while the list is locked. A record left behind is mostly harmless: the duplicate check
+    /// never matches a file against the record of its own path.
+    /// </summary>
+    internal static void ForgetCompressed(string list, string record)
+    {
+        for (int attempt = 1; attempt <= 5; attempt++)
+        {
+            try
             {
+                RemoveRecord(list, record);
                 return;
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(200);
+            }
+        }
+    }
 
-            lines.RemoveAt(index);
-            string temporary = list + ".tmp";
-            File.WriteAllLines(temporary, lines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(temporary, list, overwrite: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    private static void RemoveRecord(string list, string record)
+    {
+        if (!File.Exists(list))
         {
+            return;
         }
+
+        List<string> lines = [.. File.ReadAllLines(list, Encoding.UTF8)];
+        int index = lines.FindLastIndex(l => l.TrimStart('\uFEFF') == record);
+        if (index < 0)
+        {
+            return;
+        }
+
+        lines.RemoveAt(index);
+        string temporary = list + ".tmp";
+        File.WriteAllLines(temporary, lines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.Move(temporary, list, overwrite: true);
     }
 
     /// <summary>

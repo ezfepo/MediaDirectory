@@ -216,8 +216,9 @@ internal static partial class MediaOrganizer
                 {
                     // Every move must be in the log: put this file back and stop, keeping the result of the others.
                     string? stuck = movedTo is null ? null : MoveBack(movedTo, filePath);
-                    if (movedTo is not null && stuck is null)
+                    if (stuck is null)
                     {
+                        // The file is where it was: the result shows only what the log has.
                         Uncount(summary, kind);
                         summary.Moves.RemoveAt(summary.Moves.Count - 1);
                         lastMove = summary.Moves.LastOrDefault();
@@ -225,6 +226,11 @@ internal static partial class MediaOrganizer
                         {
                             dayFolders.Remove(destination);
                             summary.DayFolders = dayFolders.Count;
+                        }
+
+                        if (movedTo is not null && (kind != SortDestination.DayFolder || newDayFolder))
+                        {
+                            RemoveIfEmpty(Path.GetDirectoryName(movedTo)!, root); // made for this file only
                         }
                     }
 
@@ -252,18 +258,27 @@ internal static partial class MediaOrganizer
     private static async Task<StreamWriter> OpenLogAsync(string root)
     {
         string path = Path.Combine(root, LogFileName);
-        bool isNew = !File.Exists(path);
+        bool isNew = !File.Exists(path) || new FileInfo(path).Length == 0;
         var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 1);
-        var log = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew))
+        // A buffer far longer than any row: each row reaches the file in one write, never half of it.
+        var log = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew), bufferSize: 65536)
         {
             AutoFlush = true, // each move is on disk at once: a shutdown or a killed process loses no row
         };
-        if (isNew)
+        try
         {
-            await log.WriteLineAsync("date;file;destination;reason");
-        }
+            if (isNew)
+            {
+                await log.WriteLineAsync("date;file;destination;reason");
+            }
 
-        return log;
+            return log;
+        }
+        catch
+        {
+            await CloseLogAsync(log);
+            throw;
+        }
     }
 
     private static async Task CloseLogAsync(StreamWriter? log)
@@ -303,6 +318,32 @@ internal static partial class MediaOrganizer
             case SortDestination.Duplicates: summary.Duplicates--; break;
             case SortDestination.Classified: summary.Classified--; break;
             case SortDestination.Review: summary.Review--; break;
+            case SortDestination.LeftInPlace: summary.LeftInPlace--; break;
+            case SortDestination.Failed: summary.Failed--; break;
+        }
+    }
+
+    /// <summary>Deletes an empty folder and its empty parents up to (not including) <paramref name="root"/>.</summary>
+    private static void RemoveIfEmpty(string folder, string root)
+    {
+        string stop = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        for (string? current = folder;
+             current is not null && !string.Equals(Path.TrimEndingDirectorySeparator(current), stop, StringComparison.OrdinalIgnoreCase);
+             current = Path.GetDirectoryName(current))
+        {
+            try
+            {
+                if (System.IO.Directory.EnumerateFileSystemEntries(current).Any())
+                {
+                    return;
+                }
+
+                System.IO.Directory.Delete(current);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return;
+            }
         }
     }
 

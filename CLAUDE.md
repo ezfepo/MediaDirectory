@@ -18,8 +18,10 @@ earliest). It does not recurse into subdirectories.
   `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_mediadirectory-progress.txt`.
 - `MediaDirectory/frmMain.cs` — the main window, built in code (no designer file): side menu, library under it, one
   page per section (Ctrl+1..4), kept alive so a section keeps running while another is shown; the window does not
-  close while one is busy. Only one operation runs at a time in the whole window (`OperationGate`, shared by the pages:
-  sort/preview, near-duplicate search/move, video scan/compression, ffmpeg install); another one is refused with a message.
+  close while one is busy. Only one operation runs at a time (`OperationGate`, shared by the pages: sort/preview,
+  near-duplicate search/move, video scan/compression, ffmpeg install), also across processes through a lock file in
+  `%LocalAppData%\MediaDirectory\operation.lock` held open while one runs: another window or a headless run (exit code 3)
+  is refused with a message. Tests point `OperationGate.DefaultLockPath` to a temporary file (`TestSetup`).
   Every section is a `UserControl` in `Views/`; Enter presses each page's `RunButton`, which
   only ever starts a read-only step (sort excepted), never a move.
 - `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `ThinProgressBar`,
@@ -59,8 +61,9 @@ earliest). It does not recurse into subdirectories.
 - `VideoCompressor.cs` + `CompressionRun.cs` — optional H.265 re-encoding through an external `ffmpeg`, and
   MP4 conversion (stream copy or H.264) of the other containers that are not worth compressing;
   originals are moved to `_originals` (never deleted), file timestamps are kept, and
-  `_compressed-originals.tsv` keeps them visible to the duplicate check (a row is taken out again when the swap fails and
-  the original is back, and a file never matches the row of its own path). Recording location and camera model
+  `_compressed-originals.tsv` keeps them visible to the duplicate check. A row is written only once the original is in
+  `_originals` (if it cannot be, the original goes back), taken out again when the swap fails and the original is back,
+  and a file never matches the row of its own path: a row must never exist for an original still in the folder. Recording location and camera model
   are kept, including from `.mov` sources. `CompressionRun` runs a list one by one (a failure is explained and the run goes
   on, Cancel stops the video in hand and keeps its original), reports a `CompressProgress` and writes
   `_mediadirectory-compression.csv` (to "… (2).csv" while that is locked).

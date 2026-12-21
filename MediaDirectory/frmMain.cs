@@ -52,7 +52,7 @@ internal sealed class frmMain : Form
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
 
-        var gate = new OperationGate(); // one operation at a time, whichever page started it
+        var gate = new OperationGate(OperationGate.DefaultLockPath); // one operation at a time, here and in any other window
         _sort = new SortView(settings, Save, gate);
         _near = new NearDuplicatesView(settings, Save, gate);
         _compress = new CompressView(settings, Save, gate);

@@ -354,6 +354,7 @@ public class SortProgressTests
 
         Assert.True(File.Exists(a)); // moved, then put back: no move without its row
         Assert.True(File.Exists(b)); // never reached
+        Assert.False(Directory.Exists(dir.Combine("2020-05-05"))); // the folder made for it is gone again
         Assert.Empty(summary.Moves);
         Assert.Equal((0, 0), (summary.Dated, summary.DayFolders));
         Assert.Contains("a.jpg was left where it was", summary.LogFailed);
@@ -410,5 +411,34 @@ public class SortProgressTests
         });
 
         Assert.False(opened);
+    }
+    [Fact]
+    public async Task A_decision_whose_row_cannot_be_written_is_not_shown_either()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        dir.WriteJpeg("2020-05-05/a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "other"); // a.jpg is left in place
+
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(Options(dir.Path), null,
+            openLog: _ => new StreamWriter(new FailingStream()) { AutoFlush = true });
+
+        Assert.Empty(summary.Moves);
+        Assert.Equal(0, summary.LeftInPlace);
+        Assert.True(File.Exists(dir.Combine("2020-05-05", "a.jpg"))); // the folder was there before: kept
+        Assert.NotNull(summary.LogFailed);
+    }
+
+    [Fact]
+    public async Task An_empty_log_left_behind_gets_its_header()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        dir.Write(MediaOrganizer.LogFileName, "");
+
+        await MediaOrganizer.SortAsync(Options(dir.Path), null);
+
+        string[] lines = File.ReadAllLines(dir.Combine(MediaOrganizer.LogFileName));
+        Assert.Equal("date;file;destination;reason", lines[0].TrimStart('\uFEFF'));
+        Assert.Contains("a.jpg", lines[1]);
     }
 }

@@ -22,7 +22,8 @@ internal static class Program
     /// <summary>
     /// <c>MediaDirectory.exe --dir &lt;folder&gt; [--library &lt;folder&gt;] [--no-duplicates] [--no-review]
     /// [--no-classifier] [--group-by-month]</c>. Progress and the final summary go to
-    /// <c>&lt;folder&gt;\_mediadirectory-progress.txt</c>.
+    /// <c>&lt;folder&gt;\_mediadirectory-progress.txt</c>. Exit codes: 0 done, 1 error or stopped early, 2 bad arguments,
+    /// 3 another operation was running (nothing done).
     /// </summary>
     private static int RunHeadless(string[] args)
     {
@@ -32,7 +33,18 @@ internal static class Program
             return 2;
         }
 
-        if (args.Contains("--similar"))
+        // One operation at a time, also across the window and other headless runs.
+        bool similar = args.Contains("--similar");
+        var gate = new OperationGate(OperationGate.DefaultLockPath);
+        using IDisposable? turn = gate.TryStart(similar ? "A headless near-duplicate search" : "A headless sort", "a scheduled run");
+        if (turn is null)
+        {
+            File.WriteAllText(Path.Combine(directory, "_mediadirectory-progress.txt"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} BUSY: {gate.BusyMessage} Nothing was done.");
+            return 3;
+        }
+
+        if (similar)
         {
             return RunSimilar(directory, args.Contains("--move-similar"), args.Contains("--similar-videos"));
         }
@@ -62,7 +74,7 @@ internal static class Program
                 s.ClassifierUnavailable ? "Classifier not available" : "",
                 s.CacheNotSaved is null ? "" : $"Hash cache not saved: {s.CacheNotSaved}",
                 s.LogFailed is null ? "" : $"Stopped: {s.LogFailed}"));
-            return 0;
+            return ExitCode(s);
         }
         catch (Exception ex)
         {
@@ -123,6 +135,9 @@ internal static class Program
             return 1;
         }
     }
+
+    /// <summary>0 when the sort ran through; 1 when it stopped early, so a scheduled task does not report success.</summary>
+    internal static int ExitCode(OrganizeSummary s) => s.LogFailed is null ? 0 : 1;
 
     private static string? ValueOf(string[] args, string name)
     {
