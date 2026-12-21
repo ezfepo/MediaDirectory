@@ -41,6 +41,7 @@ earliest). It does not recurse into subdirectories.
 - `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
   (library, recent folders, sort options, near-duplicate and video defaults, window size). Loading never throws:
   a broken file becomes `settings.json.bad`, values are clamped, and the old `library.txt` is read once.
+  A file that exists but cannot be read (in use, no access) gives defaults that are never saved (`NotRead`), and the window says so.
 - `MediaDirectory/MediaOrganizer.cs` — the pipeline: duplicates → classifier → doubtful → date folder,
   plus date resolution and the per-run CSV log. `SortAsync` reports a `SortProgress` per file (stage, done/total,
   current file, last move and a copy of the counts) and can be cancelled between files: the file in hand is finished,

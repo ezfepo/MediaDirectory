@@ -100,6 +100,13 @@ internal sealed class frmMain : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        if (_settings.NotRead is { } problem)
+        {
+            MessageBox.Show(this, $"{problem}, so Media Directory starts with its default settings and does not save any change " +
+                "this time: your settings stay as they are. Close the other program and open Media Directory again to use them.",
+                "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
         if (_settings.WindowWidth > 0 && _settings.WindowHeight > 0)
         {
             Rectangle area = Screen.FromControl(this).WorkingArea;

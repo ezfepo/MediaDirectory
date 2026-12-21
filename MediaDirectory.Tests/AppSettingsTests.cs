@@ -240,4 +240,53 @@ public class SortSummaryTests
         Assert.Equal("{}", File.ReadAllText(path));
         Assert.False(File.Exists(path + ".tmp"));
     }
+
+    [Fact]
+    public void A_settings_file_in_use_gives_defaults_that_are_never_saved_over_it()
+    {
+        using var temp = new TempFolder();
+        string real = """{ "LibraryPath": "D:\\Pictures", "RecentFolders": [ "D:\\Inbox" ] }""";
+        string path = temp.Write("settings.json", real);
+
+        AppSettings settings;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) // open in another program
+        {
+            settings = AppSettings.Load(path);
+        }
+
+        Assert.Equal("", settings.LibraryPath);
+        Assert.Contains("could not be read", settings.NotRead);
+        settings.LibraryPath = @"E:\Other";
+        Assert.False(settings.Save(path)); // even once the file is free again
+        Assert.Equal(real, File.ReadAllText(path));
+        Assert.False(File.Exists(path + ".bad")); // not broken, only in use
+    }
+
+    [Fact]
+    public void A_settings_file_in_use_for_a_moment_is_read_once_it_is_free()
+    {
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json", """{ "LibraryPath": "D:\\Pictures" }""");
+        var holder = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        _ = Task.Delay(250).ContinueWith(_ => holder.Dispose());
+
+        AppSettings settings = AppSettings.Load(path);
+
+        Assert.Equal(@"D:\Pictures", settings.LibraryPath);
+        Assert.Null(settings.NotRead);
+        Assert.True(settings.Save(path));
+    }
+
+    [Fact]
+    public void A_broken_settings_file_can_be_saved_over_after_its_copy_is_kept()
+    {
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json", "{ not json");
+
+        AppSettings settings = AppSettings.Load(path);
+
+        Assert.Null(settings.NotRead);
+        Assert.Equal("{ not json", File.ReadAllText(path + ".bad"));
+        Assert.True(settings.Save(path));
+    }
 }

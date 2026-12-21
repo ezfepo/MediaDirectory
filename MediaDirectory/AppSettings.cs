@@ -6,7 +6,8 @@ namespace MediaDirectory;
 /// <summary>
 /// The person's preferences, kept as JSON in <c>%LocalAppData%\MediaDirectory\settings.json</c>. Loading never throws:
 /// a missing or broken file gives the defaults (a broken one is kept next to it as <c>.bad</c>), and values out of
-/// range are pulled back into range.
+/// range are pulled back into range. A file that exists but cannot be read (in use, no access) also gives the defaults,
+/// but then nothing is saved, so the person's real settings are never written over.
 /// </summary>
 internal sealed class AppSettings
 {
@@ -72,14 +73,21 @@ internal sealed class AppSettings
         AppSettings settings;
         if (File.Exists(path))
         {
-            try
+            if (ReadText(path) is not { } text)
             {
-                settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), JsonOptions) ?? new();
+                settings = new() { NotRead = $"{path} could not be read (in use by another program, or no access)" };
             }
-            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            else
             {
-                KeepBrokenCopy(path);
-                settings = new();
+                try
+                {
+                    settings = JsonSerializer.Deserialize<AppSettings>(text, JsonOptions) ?? new();
+                }
+                catch (JsonException)
+                {
+                    KeepBrokenCopy(path);
+                    settings = new();
+                }
             }
         }
         else
@@ -98,6 +106,11 @@ internal sealed class AppSettings
     /// <summary>Writes the settings through a temporary file, so a crash never leaves half a file. False if it could not.</summary>
     public bool Save(string path)
     {
+        if (NotRead is not null)
+        {
+            return false; // the file on disk holds the real settings: never write the defaults over them
+        }
+
         Normalize();
         string temporary = path + ".tmp";
         try
@@ -160,6 +173,34 @@ internal sealed class AppSettings
             : VideoCompressor.DefaultMbps;
         WindowWidth = Math.Max(0, WindowWidth);
         WindowHeight = Math.Max(0, WindowHeight);
+    }
+
+    /// <summary>
+    /// Why the settings file could not be read, so these are only defaults that are not saved; null when it was read.
+    /// </summary>
+    [JsonIgnore]
+    public string? NotRead { get; private set; }
+
+    /// <summary>The file's text, trying for about a second while another program holds it; null when it cannot be read.</summary>
+    private static string? ReadText(string path)
+    {
+        for (int attempt = 1; attempt <= 10; attempt++)
+        {
+            try
+            {
+                return File.ReadAllText(path);
+            }
+            catch (IOException) when (attempt < 10)
+            {
+                Thread.Sleep(100);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     private static string? ReadLegacyLibrary(string? file)
