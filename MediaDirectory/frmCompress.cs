@@ -57,11 +57,17 @@ internal sealed class frmCompress : Form
     private List<VideoInfo> _videos = [];
     private DataTable _table = new();
     private string _scannedRoot = "";
+    private readonly AppSettings? _settings;
+    private readonly Action? _save;
+    private bool _loading;
     private CancellationTokenSource? _cancellation;
 
-    public frmCompress(string folder, string libraryRoot)
+    /// <param name="appSettings">Where the options come from and go back to, when the window is part of the main one.</param>
+    public frmCompress(string folder, string libraryRoot, AppSettings? appSettings = null, Action? save = null)
     {
         _libraryRoot = libraryRoot;
+        _settings = appSettings;
+        _save = save;
         _txtFolder.Text = folder;
 
         Text = "Compress videos";
@@ -92,6 +98,17 @@ internal sealed class frmCompress : Form
             tabOrder[i].TabIndex = i;
         }
         Activated += (_, _) => UpdateTotals(); // free space may have changed, e.g. after deleting _originals
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible)
+            {
+                ApplySettings();
+                UpdateTotals(); // inside the main window there is no Activated
+            }
+        };
+        ApplySettings();
+        _numMbps.ValueChanged += (_, _) => Store(s => s.VideoTargetMbps = (double)_numMbps.Value);
+        _chkFast.CheckedChanged += (_, _) => Store(s => s.VideoFastMode = _chkFast.Checked);
 
         _btnSelect.Click += (_, _) => SelectFolder();
         _btnScan.Click += async (_, _) => await ScanAsync();
@@ -127,6 +144,37 @@ internal sealed class frmCompress : Form
         };
     }
 
+    /// <summary>True while a scan or a compression runs; the main window does not close then.</summary>
+    internal bool IsBusy => _cancellation is not null;
+
+    /// <summary>Dialogs belong to the main window when this one is shown inside it.</summary>
+    private IWin32Window DialogOwner => (IWin32Window?)TopLevelControl ?? this;
+
+    /// <summary>Shows the stored options, which may have changed in Settings.</summary>
+    internal void ApplySettings()
+    {
+        if (_settings is null || IsBusy)
+        {
+            return;
+        }
+
+        _loading = true;
+        _numMbps.Value = Math.Clamp((decimal)_settings.VideoTargetMbps, _numMbps.Minimum, _numMbps.Maximum);
+        _chkFast.Checked = _settings.VideoFastMode;
+        _loading = false;
+    }
+
+    private void Store(Action<AppSettings> change)
+    {
+        if (_settings is null || _loading)
+        {
+            return;
+        }
+
+        change(_settings);
+        _save?.Invoke();
+    }
+
     /// <summary>One line of controls, vertically centred; <paramref name="stretch"/> takes the spare width.</summary>
     private static TableLayoutPanel Row(DockStyle dock, Control stretch, params Control[] controls)
     {
@@ -154,7 +202,7 @@ internal sealed class frmCompress : Form
     private void SelectFolder()
     {
         using var dialog = new FolderBrowserDialog { ShowNewFolderButton = false, SelectedPath = _txtFolder.Text };
-        if (dialog.ShowDialog(this) == DialogResult.OK)
+        if (dialog.ShowDialog(DialogOwner) == DialogResult.OK)
         {
             _txtFolder.Text = dialog.SelectedPath;
         }
@@ -165,7 +213,7 @@ internal sealed class frmCompress : Form
         string root = _txtFolder.Text.Trim();
         if (!Directory.Exists(root))
         {
-            MessageBox.Show(this, "Please select a valid directory first.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(DialogOwner, "Please select a valid directory first.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
@@ -199,7 +247,7 @@ internal sealed class frmCompress : Form
             Icon = TaskDialogIcon.Warning,
             Buttons = { install, TaskDialogButton.Cancel },
         };
-        if (TaskDialog.ShowDialog(this, page) != install)
+        if (TaskDialog.ShowDialog(DialogOwner, page) != install)
         {
             return false;
         }
@@ -214,14 +262,14 @@ internal sealed class frmCompress : Form
                 _lblStatus.Text = installed ? "ffmpeg installed." : "ffmpeg was not installed.";
                 if (!installed)
                 {
-                    MessageBox.Show(this, $"ffmpeg is still not available. To see why, run this in a terminal and then restart the app:{Environment.NewLine}{Environment.NewLine}{FfmpegInstaller.Command}",
+                    MessageBox.Show(DialogOwner, $"ffmpeg is still not available. To see why, run this in a terminal and then restart the app:{Environment.NewLine}{Environment.NewLine}{FfmpegInstaller.Command}",
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
             catch (Win32Exception)
             {
                 _lblStatus.Text = "ffmpeg was not installed.";
-                MessageBox.Show(this, "winget is not available on this PC. Download ffmpeg from https://ffmpeg.org/download.html, add its bin folder to PATH and restart the app.",
+                MessageBox.Show(DialogOwner, "winget is not available on this PC. Download ffmpeg from https://ffmpeg.org/download.html, add its bin folder to PATH and restart the app.",
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         });
@@ -422,7 +470,7 @@ internal sealed class frmCompress : Form
             question += $"{Environment.NewLine}{Environment.NewLine}There is probably not enough free space for all of them: " +
                         "videos that no longer fit will be left as they are.";
         }
-        if (MessageBox.Show(this, question, Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+        if (MessageBox.Show(DialogOwner, question, Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
         {
             return;
         }
@@ -440,7 +488,7 @@ internal sealed class frmCompress : Form
             bool anyConverted = selected.Any(v => v.State == VideoState.Convert);
             using var result = new frmCompressResult(selected.Count, done, saved, cancelled, failures, _scannedRoot, logPath, anyConverted);
             result.Icon = Icon;
-            if (result.ShowDialog(this) != DialogResult.Retry)
+            if (result.ShowDialog(DialogOwner) != DialogResult.Retry)
             {
                 break;
             }
@@ -585,7 +633,7 @@ internal sealed class frmCompress : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(DialogOwner, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {

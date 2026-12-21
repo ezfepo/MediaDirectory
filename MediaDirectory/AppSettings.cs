@@ -1,0 +1,165 @@
+using System.Text.Json;
+
+namespace MediaDirectory;
+
+/// <summary>
+/// The person's preferences, kept as JSON in <c>%LocalAppData%\MediaDirectory\settings.json</c>. Loading never throws:
+/// a missing or broken file gives the defaults (a broken one is kept next to it as <c>.bad</c>), and values out of
+/// range are pulled back into range.
+/// </summary>
+internal sealed class AppSettings
+{
+    public const int MaxRecentFolders = 5;
+    public const int MinDistance = 0;
+    public const int MaxDistance = 20;
+    public const int MinDifferencePercent = 5;
+    public const int MaxDifferencePercent = 90;
+    public const double MinMbps = 2;
+    public const double MaxMbps = 20;
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    public static string Folder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaDirectory");
+
+    public static string DefaultPath { get; } = Path.Combine(Folder, "settings.json");
+
+    /// <summary>Where the library was kept before there was a settings file.</summary>
+    public static string LegacyLibraryPath { get; } = Path.Combine(Folder, "library.txt");
+
+    public string LibraryPath { get; set; } = "";
+    public List<string> RecentFolders { get; set; } = [];
+    public bool RememberRecentFolders { get; set; } = true;
+
+    public bool DetectDuplicates { get; set; } = true;
+    public bool FlagSuspicious { get; set; } = true;
+    public bool UseClassifier { get; set; } = true;
+    public bool GroupByMonth { get; set; }
+    public DateTime? LastSortTime { get; set; }
+    public string? LastSortSummary { get; set; }
+
+    public int NearDuplicateMaxDistance { get; set; } = SimilarityRules.DefaultMaxDistance;
+    public int NearDuplicateMinDifferencePercent { get; set; } = (int)Math.Round(SimilarityRules.DefaultMinDifference * 100);
+    public bool NearDuplicateVideos { get; set; }
+
+    public double VideoTargetMbps { get; set; } = VideoCompressor.DefaultMbps;
+    public bool VideoFastMode { get; set; }
+
+    public string? LastSection { get; set; }
+    public int WindowWidth { get; set; }
+    public int WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
+
+    /// <summary>
+    /// Reads the settings file. Without one, the library comes from the old <c>library.txt</c> if there is one,
+    /// otherwise from <paramref name="defaultLibrary"/> when that folder exists.
+    /// </summary>
+    public static AppSettings Load(string path, string? legacyLibraryFile = null, string? defaultLibrary = null)
+    {
+        AppSettings settings;
+        if (File.Exists(path))
+        {
+            try
+            {
+                settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), JsonOptions) ?? new();
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                KeepBrokenCopy(path);
+                settings = new();
+            }
+        }
+        else
+        {
+            settings = new() { LibraryPath = ReadLegacyLibrary(legacyLibraryFile) ?? "" };
+            if (settings.LibraryPath.Length == 0 && defaultLibrary is not null && Directory.Exists(defaultLibrary))
+            {
+                settings.LibraryPath = defaultLibrary;
+            }
+        }
+
+        settings.Normalize();
+        return settings;
+    }
+
+    /// <summary>Writes the settings through a temporary file, so a crash never leaves half a file. False if it could not.</summary>
+    public bool Save(string path)
+    {
+        Normalize();
+        string temporary = path + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(temporary, JsonSerializer.Serialize(this, JsonOptions));
+            File.Move(temporary, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>Puts a folder first in the recent list (once, whatever its letter case), when the list is kept.</summary>
+    public void AddRecentFolder(string folder)
+    {
+        folder = folder.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!RememberRecentFolders || folder.Length == 0)
+        {
+            return;
+        }
+
+        RecentFolders.RemoveAll(f => string.Equals(f, folder, StringComparison.OrdinalIgnoreCase));
+        RecentFolders.Insert(0, folder);
+        Normalize();
+    }
+
+    /// <summary>Pulls every value back into the range the screens accept.</summary>
+    public void Normalize()
+    {
+        LibraryPath = (LibraryPath ?? "").Trim();
+        RecentFolders = [.. (RecentFolders ?? [])
+            .Where(f => !string.IsNullOrWhiteSpace(f))
+            .Select(f => f.Trim())
+            .DistinctBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .Take(RememberRecentFolders ? MaxRecentFolders : 0)];
+        NearDuplicateMaxDistance = Math.Clamp(NearDuplicateMaxDistance, MinDistance, MaxDistance);
+        NearDuplicateMinDifferencePercent = Math.Clamp(NearDuplicateMinDifferencePercent, MinDifferencePercent, MaxDifferencePercent);
+        VideoTargetMbps = double.IsFinite(VideoTargetMbps)
+            ? Math.Round(Math.Clamp(VideoTargetMbps, MinMbps, MaxMbps), 1)
+            : VideoCompressor.DefaultMbps;
+        WindowWidth = Math.Max(0, WindowWidth);
+        WindowHeight = Math.Max(0, WindowHeight);
+    }
+
+    private static string? ReadLegacyLibrary(string? file)
+    {
+        try
+        {
+            return file is not null && File.Exists(file) ? File.ReadAllText(file).Trim() : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static void KeepBrokenCopy(string path)
+    {
+        try
+        {
+            File.Copy(path, path + ".bad", overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+}

@@ -4,9 +4,9 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-MediaDirectory is a small Windows desktop utility (WinForms, .NET 10) with a single
-window: pick a folder, click Process, and every photo/video directly inside that folder
-gets moved into a `yyyy-MM-dd` subfolder based on the earliest date it can determine for
+MediaDirectory is a small Windows desktop utility (WinForms, .NET 10) with one window and a side menu
+(Sort new files, Near duplicates, Compress videos, Settings). Its main job: pick a folder, click Sort files,
+and every photo/video directly inside that folder gets moved into a `yyyy-MM-dd` subfolder based on the earliest date it can determine for
 that file (EXIF metadata, WhatsApp-style filename, or file timestamps — whichever is
 earliest). It does not recurse into subdirectories.
 
@@ -16,7 +16,16 @@ earliest). It does not recurse into subdirectories.
 - `MediaDirectory/MediaDirectory.csproj` — SDK-style project, `net10.0-windows`, WinForms.
 - `MediaDirectory/Program.cs` — entry point. With arguments (`--dir`, `--library`, `--group-by-month`,
   `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_mediadirectory-progress.txt`.
-- `MediaDirectory/frmMain.cs` / `frmMain.Designer.cs` / `frmMain.resx` — the single form (UI only).
+- `MediaDirectory/frmMain.cs` — the main window, built in code (no designer file): side menu, library under it, one
+  page per section (Ctrl+1..4), kept alive so a section keeps running while another is shown; the window does not
+  close while one is busy. `frmSimilar` and `frmCompress` are shown inside it as pages (`TopLevel = false`) until
+  their own phase of the UI revamp; their dialogs use `DialogOwner` (the main window).
+- `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `SortView`
+  (the sorting page) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
+  (`AutoScaleMode.Dpi`), so pages are created in its constructor; auto-sized buttons must use `GrowAndShrink`.
+- `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
+  (library, recent folders, sort options, near-duplicate and video defaults, window size). Loading never throws:
+  a broken file becomes `settings.json.bad`, values are clamped, and the old `library.txt` is read once.
 - `MediaDirectory/MediaOrganizer.cs` — the pipeline: duplicates → classifier → doubtful → date folder,
   plus date resolution and the per-run CSV log.
 - `DuplicateFinder.cs` + `HashCache.cs` — exact duplicates by size then SHA-256, with a persistent hash cache
@@ -120,10 +129,9 @@ survives).
 ## Conventions
 
 - Nullable reference types and implicit usings are enabled — write idiomatic modern C#
-  (file-scoped namespaces, target-typed `new`, collection expressions) rather than the
-  older verbose style still visible in `frmMain.Designer.cs` (designer-generated, don't
-  hand-edit its layout code beyond what's needed).
-- Long-running work (`btnProcess_Click`) runs off the UI thread via `Task.Run` — preserve
+  (file-scoped namespaces, target-typed `new`, collection expressions). Windows are built in code; there are
+  no designer files.
+- Long-running work (`SortView.RunAsync`) runs off the UI thread via `Task.Run` — preserve
   that pattern for anything that touches the filesystem so the form doesn't freeze.
 - Add a test next to any change in the pipeline or date resolution. Pipeline tests run `MediaOrganizer.RunAsync` on
   temporary folders with `UseClassifier: false`, so they never need WinRT or ffmpeg. Non-trivial logic that is hard to

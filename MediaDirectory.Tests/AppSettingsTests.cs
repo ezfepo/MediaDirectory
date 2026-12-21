@@ -1,0 +1,171 @@
+namespace MediaDirectory.Tests;
+
+public class AppSettingsTests
+{
+    [Fact]
+    public void Missing_file_gives_the_defaults()
+    {
+        using var temp = new TempFolder();
+
+        AppSettings settings = AppSettings.Load(temp.Combine("settings.json"));
+
+        Assert.Equal("", settings.LibraryPath);
+        Assert.True(settings.DetectDuplicates);
+        Assert.True(settings.FlagSuspicious);
+        Assert.True(settings.UseClassifier);
+        Assert.False(settings.GroupByMonth);
+        Assert.Equal(SimilarityRules.DefaultMaxDistance, settings.NearDuplicateMaxDistance);
+        Assert.Equal(20, settings.NearDuplicateMinDifferencePercent);
+        Assert.Equal(VideoCompressor.DefaultMbps, settings.VideoTargetMbps);
+        Assert.Empty(settings.RecentFolders);
+    }
+
+    [Fact]
+    public void Saved_settings_are_read_back()
+    {
+        using var temp = new TempFolder();
+        string path = temp.Combine("sub", "settings.json");
+        var settings = new AppSettings
+        {
+            LibraryPath = @"D:\Pictures",
+            GroupByMonth = true,
+            UseClassifier = false,
+            NearDuplicateMaxDistance = 8,
+            NearDuplicateMinDifferencePercent = 30,
+            NearDuplicateVideos = true,
+            VideoTargetMbps = 4.5,
+            VideoFastMode = true,
+            LastSection = "settings",
+            LastSortSummary = "3 files sorted",
+            LastSortTime = new DateTime(2026, 12, 21, 10, 30, 0),
+            WindowWidth = 1200,
+            WindowHeight = 760,
+            WindowMaximized = true,
+        };
+        settings.AddRecentFolder(@"C:\Camera");
+
+        Assert.True(settings.Save(path));
+        AppSettings read = AppSettings.Load(path);
+
+        Assert.Equal(@"D:\Pictures", read.LibraryPath);
+        Assert.True(read.GroupByMonth);
+        Assert.False(read.UseClassifier);
+        Assert.Equal(8, read.NearDuplicateMaxDistance);
+        Assert.Equal(30, read.NearDuplicateMinDifferencePercent);
+        Assert.True(read.NearDuplicateVideos);
+        Assert.Equal(4.5, read.VideoTargetMbps);
+        Assert.True(read.VideoFastMode);
+        Assert.Equal("settings", read.LastSection);
+        Assert.Equal("3 files sorted", read.LastSortSummary);
+        Assert.Equal(new DateTime(2026, 12, 21, 10, 30, 0), read.LastSortTime);
+        Assert.Equal([@"C:\Camera"], read.RecentFolders);
+        Assert.Equal((1200, 760, true), (read.WindowWidth, read.WindowHeight, read.WindowMaximized));
+        Assert.False(File.Exists(path + ".tmp"));
+    }
+
+    [Fact]
+    public void A_broken_file_gives_the_defaults_and_is_kept_aside()
+    {
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json", "{ not json");
+
+        AppSettings settings = AppSettings.Load(path);
+
+        Assert.True(settings.DetectDuplicates);
+        Assert.Equal("{ not json", File.ReadAllText(path + ".bad"));
+    }
+
+    [Fact]
+    public void Values_out_of_range_are_pulled_back()
+    {
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json",
+            """{ "NearDuplicateMaxDistance": 99, "NearDuplicateMinDifferencePercent": 1, "VideoTargetMbps": 100.04, "WindowWidth": -5, "RecentFolders": null }""");
+
+        AppSettings settings = AppSettings.Load(path);
+
+        Assert.Equal(AppSettings.MaxDistance, settings.NearDuplicateMaxDistance);
+        Assert.Equal(AppSettings.MinDifferencePercent, settings.NearDuplicateMinDifferencePercent);
+        Assert.Equal(AppSettings.MaxMbps, settings.VideoTargetMbps);
+        Assert.Equal(0, settings.WindowWidth);
+        Assert.Empty(settings.RecentFolders);
+    }
+
+    [Fact]
+    public void Without_a_settings_file_the_old_library_file_is_used()
+    {
+        using var temp = new TempFolder();
+        string legacy = temp.Write("library.txt", "  D:\\Pictures \r\n");
+
+        AppSettings settings = AppSettings.Load(temp.Combine("settings.json"), legacy, defaultLibrary: temp.Path);
+
+        Assert.Equal(@"D:\Pictures", settings.LibraryPath);
+    }
+
+    [Fact]
+    public void Without_any_file_the_default_library_is_used_only_when_it_exists()
+    {
+        using var temp = new TempFolder();
+        string settingsPath = temp.Combine("settings.json");
+
+        Assert.Equal(temp.Path, AppSettings.Load(settingsPath, temp.Combine("none.txt"), temp.Path).LibraryPath);
+        Assert.Equal("", AppSettings.Load(settingsPath, null, temp.Combine("missing")).LibraryPath);
+    }
+
+    [Fact]
+    public void Recent_folders_keep_the_last_five_once_each_newest_first()
+    {
+        var settings = new AppSettings();
+        foreach (string folder in new[] { @"C:\A", @"C:\B", @"C:\C", @"C:\D", @"C:\E", @"C:\F", @"c:\b\" })
+        {
+            settings.AddRecentFolder(folder);
+        }
+
+        Assert.Equal([@"c:\b", @"C:\F", @"C:\E", @"C:\D", @"C:\C"], settings.RecentFolders);
+    }
+
+    [Fact]
+    public void Recent_folders_are_not_kept_when_turned_off()
+    {
+        var settings = new AppSettings();
+        settings.AddRecentFolder(@"C:\A");
+
+        settings.RememberRecentFolders = false;
+        settings.AddRecentFolder(@"C:\B");
+        settings.Normalize();
+
+        Assert.Empty(settings.RecentFolders);
+    }
+
+    [Fact]
+    public void Save_reports_a_folder_it_cannot_write()
+    {
+        using var temp = new TempFolder();
+        string blocker = temp.Write("file", "x"); // a file where the folder should be
+
+        Assert.False(new AppSettings().Save(Path.Combine(blocker, "settings.json")));
+    }
+}
+
+public class SortSummaryTests
+{
+    [Fact]
+    public void Short_summary_lists_only_what_happened()
+    {
+        Assert.Equal("12 sorted", SortView.ShortSummary(new OrganizeSummary { Dated = 12 }));
+        Assert.Equal("226 sorted, 12 duplicates, 16 set aside to review, 1 errors",
+            SortView.ShortSummary(new OrganizeSummary { Dated = 226, Duplicates = 12, Review = 11, Classified = 5, Failed = 1 }));
+    }
+
+    [Fact]
+    public void Full_summary_mentions_the_skipped_classifier_and_the_log()
+    {
+        string text = SortView.SummaryText(new OrganizeSummary { Dated = 3, LeftInPlace = 1, ClassifierUnavailable = true });
+
+        Assert.Contains("Moved to day folders: 3", text);
+        Assert.Contains("Left in place", text);
+        Assert.Contains("classifier is not available", text);
+        Assert.EndsWith(MediaOrganizer.LogFileName + ".", text);
+        Assert.DoesNotContain("Errors", text);
+    }
+}

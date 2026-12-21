@@ -12,10 +12,16 @@ internal sealed class frmSimilar : Form
     private readonly Button _btnCancel = new() { Text = "Cancel", AutoSize = true, Enabled = false };
     private readonly Label _lblStatus = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
     private readonly FolderBrowserDialog _folderDialog = new();
+    private readonly AppSettings? _settings;
+    private readonly Action? _save;
+    private bool _loading;
     private CancellationTokenSource? _cancellation;
 
-    public frmSimilar(string folder)
+    /// <param name="settings">Where the options come from and go back to, when the window is part of the main one.</param>
+    public frmSimilar(string folder, AppSettings? settings = null, Action? save = null)
     {
+        _settings = settings;
+        _save = save;
         Text = "Near duplicates";
         ClientSize = new Size(760, 250);
         StartPosition = FormStartPosition.CenterParent;
@@ -44,7 +50,7 @@ internal sealed class frmSimilar : Form
         layout.SetColumnSpan(info, 2);
 
         var options = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        options.Controls.Add(new Label { Text = "Max. hash distance (0-64):", AutoSize = true, Margin = new Padding(0, 6, 3, 0) });
+        options.Controls.Add(new Label { Text = "Max. hash distance (0-20):", AutoSize = true, Margin = new Padding(0, 6, 3, 0) });
         options.Controls.Add(_numDistance);
         options.Controls.Add(new Label { Text = "Min. difference (%):", AutoSize = true, Margin = new Padding(12, 6, 3, 0) });
         options.Controls.Add(_numDifference);
@@ -80,13 +86,24 @@ internal sealed class frmSimilar : Form
 
         _btnBrowse.Click += (_, _) =>
         {
-            if (_folderDialog.ShowDialog(this) == DialogResult.OK)
+            if (_folderDialog.ShowDialog(DialogOwner) == DialogResult.OK)
             {
                 _txtFolder.Text = _folderDialog.SelectedPath;
             }
         };
         _btnCancel.Click += (_, _) => _cancellation?.Cancel();
         _btnRun.Click += async (_, _) => await RunAsync();
+        ApplySettings();
+        _numDistance.ValueChanged += (_, _) => Store(s => s.NearDuplicateMaxDistance = (int)_numDistance.Value);
+        _numDifference.ValueChanged += (_, _) => Store(s => s.NearDuplicateMinDifferencePercent = (int)_numDifference.Value);
+        _chkVideos.CheckedChanged += (_, _) => Store(s => s.NearDuplicateVideos = _chkVideos.Checked);
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible)
+            {
+                ApplySettings();
+            }
+        };
         FormClosing += (_, e) =>
         {
             if (_cancellation is not null)
@@ -96,12 +113,44 @@ internal sealed class frmSimilar : Form
         };
     }
 
+    /// <summary>True while a search runs; the main window does not close then.</summary>
+    internal bool IsBusy => _cancellation is not null;
+
+    /// <summary>Dialogs belong to the main window when this one is shown inside it.</summary>
+    private IWin32Window DialogOwner => (IWin32Window?)TopLevelControl ?? this;
+
+    /// <summary>Shows the stored options, which may have changed in Settings.</summary>
+    internal void ApplySettings()
+    {
+        if (_settings is null || IsBusy)
+        {
+            return;
+        }
+
+        _loading = true;
+        _numDistance.Value = _settings.NearDuplicateMaxDistance;
+        _numDifference.Value = _settings.NearDuplicateMinDifferencePercent;
+        _chkVideos.Checked = _settings.NearDuplicateVideos;
+        _loading = false;
+    }
+
+    private void Store(Action<AppSettings> change)
+    {
+        if (_settings is null || _loading)
+        {
+            return;
+        }
+
+        change(_settings);
+        _save?.Invoke();
+    }
+
     private async Task RunAsync()
     {
         string folder = _txtFolder.Text.Trim();
         if (!Directory.Exists(folder))
         {
-            MessageBox.Show(this, "Please select a valid folder first.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(DialogOwner, "Please select a valid folder first.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
@@ -149,7 +198,7 @@ internal sealed class frmSimilar : Form
             if (candidates.Count > 0)
             {
                 using var review = new frmSimilarReview(folder, candidates) { Icon = Icon };
-                review.ShowDialog(this);
+                review.ShowDialog(DialogOwner);
             }
         }
         catch (OperationCanceledException)
@@ -159,7 +208,7 @@ internal sealed class frmSimilar : Form
         catch (Exception ex)
         {
             _lblStatus.Text = "Error.";
-            MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(DialogOwner, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
