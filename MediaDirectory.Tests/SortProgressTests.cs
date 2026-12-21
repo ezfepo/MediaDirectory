@@ -314,7 +314,7 @@ public class SortProgressTests
         OrganizeSummary summary = await MediaOrganizer.SortAsync(
             Options(temp.Combine("library", "inbox"), library, duplicates: duplicateCheck), null);
 
-        // Hashing and reading the file make its last-access time today; that must not count as a date of the file.
+        // Hashing and reading the file make its last-access time today; that is never a date of the file.
         SortMove move = Assert.Single(summary.Moves);
         string today = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         Assert.Equal((today, "no valid date (used today)"), (move.Destination, move.Reason));
@@ -322,9 +322,22 @@ public class SortProgressTests
     }
 
     [Fact]
+    public async Task The_last_access_time_never_dates_a_file_even_when_it_is_the_earliest()
+    {
+        using var dir = new TempFolder();
+        string scan = dir.Write("scan.jpg", "no metadata at all");
+        TempFolder.SetAllTimes(scan, new DateTime(2021, 3, 3));
+        File.SetLastAccessTime(scan, new DateTime(2010, 1, 1)); // as a preview or a viewer can leave it, or a copy tool
+
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(new OrganizeOptions(dir.Path, null, false, false, false), null);
+
+        Assert.Equal("2021-03-03", Assert.Single(summary.Moves).Destination);
+    }
+
+    [Fact]
     public void The_earliest_valid_timestamp_wins_and_wrong_ones_are_ignored()
     {
-        var times = new FileTimes(new DateTime(2021, 3, 3), new DateTime(1995, 1, 1), DateTime.Now.AddYears(5));
+        var times = new FileTimes(new DateTime(2021, 3, 3), DateTime.Now.AddYears(5));
 
         Assert.Equal((new DateTime(2021, 3, 3), (string?)null),
             MediaOrganizer.GetEarliestDate(@"C:\inbox", times, "scan.jpg", new DateTime(1980, 1, 1)));

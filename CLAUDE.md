@@ -127,8 +127,8 @@ app and only runs on Windows.
 
 For each supported file that survives the cleanup steps directly in the selected folder,
 the target date is the **earliest** of:
-1. File creation / last-access / last-write timestamps, read once when the folder is listed (`FileTimes`), before the run
-   opens any file: hashing or reading EXIF would make the last-access time "now".
+1. File creation / last-write timestamps (`FileTimes`). The last-access time is never used: any program that opens the
+   file (this one hashing it, a preview, a viewer) sets it to "now".
 2. EXIF `DateTimeOriginal`, if the file has readable EXIF metadata (via `MetadataExtractor`).
 3. A date parsed from the filename if it starts with `IMG-`, `VID_`, or `VID-` (WhatsApp
    media naming convention), e.g. `IMG-20230115-WA0001.jpg` → 2023-01-15, or if it contains

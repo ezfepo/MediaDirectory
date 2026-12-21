@@ -7,7 +7,7 @@ that's been exported as one big pile of files.
 Point it at a folder and it moves every photo/video directly inside into a `yyyy-MM-dd`
 subfolder, based on the earliest date it can determine for that file:
 
-- File creation / last-write / last-access timestamps
+- File creation / last-write timestamps (not the last-access time, which changes whenever a file is opened)
 - EXIF `DateTimeOriginal` metadata (for photos that have it)
 - A date embedded in the filename, for WhatsApp-style names (`IMG-20230115-...`,
   `VID_20230115-...`, `VID-20230115-...`), or `yyyyMMdd-WA` anywhere in the name (`null-20240512-WA0003.mp4`)

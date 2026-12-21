@@ -47,11 +47,13 @@ internal sealed class OrganizeSummary
     }
 }
 
-/// <summary>A file's timestamps, read once when the folder is listed, before the run opens the file.</summary>
-internal sealed record FileTimes(DateTime Created, DateTime Accessed, DateTime Written)
+/// <summary>
+/// The timestamps that can date a file, read when the folder is listed. The last-access time is not one of them: any
+/// program that opens the file (this one hashing it, a preview, a viewer, an antivirus) sets it to "now".
+/// </summary>
+internal sealed record FileTimes(DateTime Created, DateTime Written)
 {
-    public static FileTimes Of(string path) =>
-        new(File.GetCreationTime(path), File.GetLastAccessTime(path), File.GetLastWriteTime(path));
+    public static FileTimes Of(string path) => new(File.GetCreationTime(path), File.GetLastWriteTime(path));
 }
 
 internal enum SortStage { Indexing, PreparingClassifier, Sorting }
@@ -117,7 +119,6 @@ internal static partial class MediaOrganizer
         var summary = new OrganizeSummary();
         string root = Path.GetFullPath(options.Directory);
         string[] files = System.IO.Directory.GetFiles(root).Where(f => IsSupported(f)).ToArray();
-        // Read before anything opens the files: hashing them or reading their EXIF makes their last-access time "now".
         FileTimes[] times = [.. files.Select(FileTimes.Of)];
         summary.Total = files.Length;
 
@@ -435,7 +436,6 @@ internal static partial class MediaOrganizer
         List<(DateTime Date, string Source)> candidates =
         [
             (times.Created, "creation time"),
-            (times.Accessed, "last access time"),
             (times.Written, "last write time"),
         ];
 
