@@ -9,6 +9,7 @@ namespace MediaDirectory;
 internal sealed class SortView : UserControl
 {
     private const string Product = "Media Directory";
+    private readonly OperationGate _gate;
 
     private readonly AppSettings _settings;
     private readonly Action _save;
@@ -100,10 +101,11 @@ internal sealed class SortView : UserControl
     private Stopwatch? _sortingClock;
     private OrganizeSummary? _preview;
 
-    public SortView(AppSettings settings, Action save)
+    public SortView(AppSettings settings, Action save, OperationGate gate)
     {
         _settings = settings;
         _save = save;
+        _gate = gate;
         Dock = DockStyle.Fill;
         BackColor = Theme.Content;
         Font = Theme.Body;
@@ -593,6 +595,13 @@ internal sealed class SortView : UserControl
     /// <summary>Sorts or previews the folder in the box; after a preview, "Sort these files" sorts the same folder.</summary>
     private async Task RunAsync(bool preview)
     {
+        using IDisposable? turn = _gate.TryStart(preview ? "A preview" : "A sort", "Sort new files");
+        if (turn is null)
+        {
+            MessageBox.Show(FindForm(), _gate.BusyMessage, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         OrganizeOptions? previewed = _preview is not null ? _options : null;
         string directory = previewed?.Directory ?? _folder.Text.Trim();
         IWin32Window? owner = FindForm();
@@ -605,8 +614,10 @@ internal sealed class SortView : UserControl
         string library = previewed?.LibraryDirectory ?? _settings.LibraryPath;
         if ((previewed?.DetectDuplicates ?? _duplicates.Checked) && library.Length > 0 && !Directory.Exists(library))
         {
-            MessageBox.Show(owner, $"The library folder {library} does not exist. Change it in Settings.", Product,
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(owner, previewed is null
+                    ? $"The library folder {library} does not exist. Change it in Settings."
+                    : $"The library folder {library} used by the preview does not exist anymore. Click Back, change it in Settings if needed, and preview again.",
+                Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 

@@ -13,6 +13,7 @@ namespace MediaDirectory;
 internal sealed class CompressView : UserControl
 {
     private const string Product = "Media Directory";
+    private readonly OperationGate _gate;
     private const string Checked = "Compress";
     private const string Index = "Index";
     private const string Seconds = "Seconds";
@@ -125,10 +126,11 @@ internal sealed class CompressView : UserControl
     private Stopwatch? _clock;
     private int _currentIndex;
 
-    public CompressView(AppSettings settings, Action save)
+    public CompressView(AppSettings settings, Action save, OperationGate gate)
     {
         _settings = settings;
         _save = save;
+        _gate = gate;
         Dock = DockStyle.Fill;
         BackColor = Theme.Content;
         Font = Theme.Body;
@@ -427,6 +429,13 @@ internal sealed class CompressView : UserControl
 
     private async Task InstallFfmpegAsync()
     {
+        using IDisposable? turn = _gate.TryStart("The ffmpeg install", "Compress videos");
+        if (turn is null)
+        {
+            MessageBox.Show(FindForm(), _gate.BusyMessage, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         _installFfmpeg.Enabled = false;
         _status.Text = "Installing ffmpeg: follow the window that opened...";
         try
@@ -473,6 +482,13 @@ internal sealed class CompressView : UserControl
 
     private async Task ScanAsync()
     {
+        using IDisposable? turn = _gate.TryStart("A video scan", "Compress videos");
+        if (turn is null)
+        {
+            MessageBox.Show(FindForm(), _gate.BusyMessage, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         string folder = _folder.Text.Trim();
         if (folder.Length == 0 || !Directory.Exists(folder))
         {
@@ -743,6 +759,13 @@ internal sealed class CompressView : UserControl
         _grid.EndEdit();
         if (selected.Count == 0)
         {
+            return;
+        }
+
+        using IDisposable? turn = _gate.TryStart("A video compression", "Compress videos");
+        if (turn is null)
+        {
+            MessageBox.Show(FindForm(), _gate.BusyMessage, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 

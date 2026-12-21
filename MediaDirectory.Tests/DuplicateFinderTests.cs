@@ -32,6 +32,21 @@ public class DuplicateFinderTests
         Assert.Null(finder.FindDuplicate(incoming));
     }
 
+    [Fact]
+    public void A_file_is_never_a_duplicate_of_the_compression_record_of_its_own_path()
+    {
+        using var dir = new TempFolder();
+        string video = dir.Write("lib/inbox/clip.mov", "the only copy");
+        string copy = dir.Write("lib/inbox/clip copy.mov", "the only copy");
+        // Left behind by a compression that failed after recording the original.
+        dir.Write("lib/" + VideoCompressor.CompressedListFileName, $"13\t{HashCache.ComputeHash(video)}\t{video}\r\n");
+
+        DuplicateFinder finder = Create(dir, dir.Combine("lib"), video, copy);
+
+        Assert.Null(finder.FindDuplicate(video));
+        Assert.NotNull(finder.FindDuplicate(copy)); // a real copy is still caught
+    }
+
     [Theory]
     [InlineData("clip.mp4", true)]
     [InlineData("clip.compressing.mp4", false)]

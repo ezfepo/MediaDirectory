@@ -113,7 +113,7 @@ internal static class NearDuplicateSearch
     (
         $"Moved {Wording.Plural(moved, "file")} to {SimilarFinder.SimilarFolder}",
         failed > 0
-            ? $"{Wording.Plural(failed, "file")} not moved: missing, kept file gone, locked or in a reviewed folder. The move log says which."
+            ? $"{Wording.Plural(failed, "file")} not moved (missing, kept file gone, locked or in a reviewed folder); they are still in the list."
             : "Every move is in the move log, with the file it was a copy of."
     );
 }

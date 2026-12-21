@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace MediaDirectory.Tests;
 
@@ -169,5 +169,42 @@ public static class TestImages
         w.Write(type);
         w.Write(count);
         w.Write(value);
+    }
+}
+
+/// <summary>
+/// A log whose writes fail, as on a full disk or a pulled USB drive: the writes after the first <paramref name="goodWrites"/>
+/// fail, <paramref name="failures"/> times (then they work again, as after a passing lock); <paramref name="onFail"/> runs first.
+/// </summary>
+public sealed class FailingStream(int goodWrites = 0, int failures = int.MaxValue, Action? onFail = null) : MemoryStream
+{
+    private int _writes;
+    private int _failed;
+
+    /// <summary>What was written, readable after the stream was closed.</summary>
+    public string Text => System.Text.Encoding.UTF8.GetString(ToArray());
+
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+        Check();
+        base.Write(buffer, offset, count);
+    }
+
+    public override void Write(ReadOnlySpan<byte> buffer)
+    {
+        Check();
+        base.Write(buffer);
+    }
+
+    private void Check()
+    {
+        if (_writes++ < goodWrites || _failed >= failures)
+        {
+            return;
+        }
+
+        _failed++;
+        onFail?.Invoke();
+        throw new IOException("the disk is full");
     }
 }

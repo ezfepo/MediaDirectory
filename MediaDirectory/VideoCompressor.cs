@@ -347,11 +347,22 @@ internal static class VideoCompressor
                 throw new IOException($"{OriginalsFolder} already holds an original with this name");
             }
 
-            // Recorded before anything moves: if the list cannot be written, the video is left alone.
-            File.AppendAllText(System.IO.Path.Combine(listRoot, CompressedListFileName),
-                $"{video.Size}\t{hash}\t{source}{Environment.NewLine}", Encoding.UTF8);
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(backup)!);
-            File.Move(source, backup); // never overwrites: an existing backup makes this fail
+            // Recorded before anything moves: if the list cannot be written, the video is left alone. When the swap fails
+            // afterwards and the original is back in its place, the record is taken out again.
+            string list = System.IO.Path.Combine(listRoot, CompressedListFileName);
+            string record = $"{video.Size}\t{hash}\t{source}";
+            File.AppendAllText(list, record + Environment.NewLine, Encoding.UTF8);
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(backup)!);
+                File.Move(source, backup); // never overwrites: an existing backup makes this fail
+            }
+            catch
+            {
+                ForgetCompressed(list, record);
+                throw;
+            }
+
             try
             {
                 File.Move(tempPath, finalPath);
@@ -364,9 +375,11 @@ internal static class VideoCompressor
                 }
                 catch (Exception undo) when (undo is IOException or UnauthorizedAccessException)
                 {
+                    // The original is in the originals folder, so its record stays true.
                     throw new IOException($"the original could not be put back and is now at {backup}", ex);
                 }
 
+                ForgetCompressed(list, record);
                 throw;
             }
 
@@ -375,6 +388,32 @@ internal static class VideoCompressor
         finally
         {
             await DeleteTemporaryAsync(tempPath); // our own partial or rejected output
+        }
+    }
+
+    /// <summary>
+    /// Takes the last copy of <paramref name="record"/> out of the compressed-originals list, after a compression that did
+    /// not happen. Best effort: a record left behind is harmless, because the duplicate check never matches a file against
+    /// the record of its own path.
+    /// </summary>
+    internal static void ForgetCompressed(string list, string record)
+    {
+        try
+        {
+            List<string> lines = [.. File.ReadAllLines(list, Encoding.UTF8)];
+            int index = lines.FindLastIndex(l => l.TrimStart('\uFEFF') == record);
+            if (index < 0)
+            {
+                return;
+            }
+
+            lines.RemoveAt(index);
+            string temporary = list + ".tmp";
+            File.WriteAllLines(temporary, lines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(temporary, list, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 

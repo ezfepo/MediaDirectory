@@ -448,6 +448,42 @@ public class VideoCompressorCompressTests
         Assert.False(File.Exists(BackupOf(dir, "old/clip.avi")));
         Assert.Equal("someone else's file", File.ReadAllText(dir.Combine("old", "clip.mp4")));
         Assert.False(File.Exists(dir.Combine("old", "clip.compressing.mp4")));
+        Assert.Empty(File.ReadAllLines(dir.Combine(VideoCompressor.CompressedListFileName))); // not compressed, so not recorded
+    }
+
+    [Fact]
+    public async Task When_the_original_cannot_be_moved_aside_it_stays_and_is_not_recorded()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg { OutputBytes = 700 };
+        string source = WriteOriginal(dir, "clip.mp4");
+        FileStream? player = null;
+        // A player opens the video while ffmpeg works: it can still be read and hashed, but not moved.
+        fake.AfterEncode = _ => player ??= new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() => Compress(Info(source, 5000), dir));
+        }
+        finally
+        {
+            player?.Dispose();
+        }
+
+        Assert.Equal(5000, new FileInfo(source).Length);
+        Assert.False(File.Exists(BackupOf(dir, "clip.mp4")));
+        Assert.Empty(File.ReadAllLines(dir.Combine(VideoCompressor.CompressedListFileName)));
+    }
+
+    [Fact]
+    public void ForgetCompressed_takes_out_only_the_last_copy_of_the_record()
+    {
+        using var dir = new TempFolder();
+        string list = dir.Write(VideoCompressor.CompressedListFileName, "\uFEFF5000\tabc\tC:\\a.mp4\r\n7\tdef\tC:\\b.mp4\r\n5000\tabc\tC:\\a.mp4\r\n");
+
+        VideoCompressor.ForgetCompressed(list, "5000\tabc\tC:\\a.mp4");
+        VideoCompressor.ForgetCompressed(dir.Combine("missing.tsv"), "x"); // nothing to do, no error
+
+        Assert.Equal(["5000\tabc\tC:\\a.mp4", "7\tdef\tC:\\b.mp4"], File.ReadAllLines(list).Select(l => l.TrimStart('\uFEFF')));
     }
 
     [Fact]

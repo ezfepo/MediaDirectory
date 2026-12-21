@@ -1278,20 +1278,6 @@ public class ReviewedFolderTests
         Assert.False(File.Exists(dir.Combine(SimilarFinder.SimilarFolder, "IMG-20230115-WA0001.jpg")));
     }
 
-    /// <summary>A log whose writes fail, as on a full disk or a pulled USB drive; <paramref name="onFail"/> runs first.</summary>
-    private sealed class FailingStream(Action? onFail = null) : MemoryStream
-    {
-        public override void Write(byte[] buffer, int offset, int count) => Fail();
-
-        public override void Write(ReadOnlySpan<byte> buffer) => Fail();
-
-        private void Fail()
-        {
-            onFail?.Invoke();
-            throw new IOException("the disk is full");
-        }
-    }
-
     [Fact]
     public void MoveCopies_moves_a_copy_back_when_its_log_row_cannot_be_written()
     {
@@ -1309,6 +1295,22 @@ public class ReviewedFolderTests
     }
 
     [Fact]
+    public void A_row_that_failed_once_is_not_written_later_for_a_copy_that_was_moved_back()
+    {
+        using var dir = new TempFolder();
+        string keeper = dir.Write("2023-01-15/IMG_1.jpg", "big");
+        string copy = dir.Write("2023-01-15/IMG-20230115-WA0001.jpg", "small");
+        var log = new FailingStream(failures: 1); // a lock that passes right away
+
+        Assert.Throws<IOException>(() => SimilarFinder.MoveCopies(dir.Path,
+            [new SimilarCandidate(keeper, copy, 2, 3, 5, 4000, 3000, 1600, 1200, IsVideo: false)], null,
+            openLog: _ => new StreamWriter(log)));
+
+        Assert.True(File.Exists(copy));
+        Assert.DoesNotContain("IMG-20230115-WA0001", log.Text);
+    }
+
+    [Fact]
     public void MoveCopies_says_where_a_copy_is_when_it_cannot_be_moved_back_either()
     {
         using var dir = new TempFolder();
@@ -1316,7 +1318,7 @@ public class ReviewedFolderTests
         string copy = dir.Write("2023-01-15/IMG-20230115-WA0001.jpg", "small");
         string moved = dir.Combine(SimilarFinder.SimilarFolder, "IMG-20230115-WA0001.jpg");
         // Something takes the copy's old name before it can go back.
-        var log = new FailingStream(() => File.WriteAllText(copy, "a new file"));
+        var log = new FailingStream(onFail: () => File.WriteAllText(copy, "a new file"));
 
         IOException error = Assert.Throws<IOException>(() => SimilarFinder.MoveCopies(dir.Path,
             [new SimilarCandidate(keeper, copy, 2, 3, 5, 4000, 3000, 1600, 1200, IsVideo: false)], null,

@@ -29,6 +29,8 @@ internal sealed class OrganizeSummary
     public bool ClassifierUnavailable { get; set; }
     /// <summary>Why the library hash cache could not be saved (null when it was); the moves are done either way.</summary>
     public string? CacheNotSaved { get; set; }
+    /// <summary>Why the run stopped early because its log could not be written (null when it did not).</summary>
+    public string? LogFailed { get; set; }
     /// <summary>The run was cancelled; the files not reached yet are where they were.</summary>
     public bool Cancelled { get; set; }
 
@@ -112,9 +114,11 @@ internal static partial class MediaOrganizer
     /// Sorts the folder; with <see cref="OrganizeOptions.DryRun"/> it only decides: nothing is moved, no folder is created
     /// and no log is written, and the library hash cache is not saved either (a preview writes nothing). Cancelling stops before the next file: the file being handled is finished, the files already
     /// moved stay where they went (and are in the log), and the summary comes back with <see cref="OrganizeSummary.Cancelled"/>.
+    /// If a row of the log cannot be written, that file is moved back and the run stops with <see cref="OrganizeSummary.LogFailed"/>.
     /// </summary>
+    /// <param name="openLog">Opens the run log for a folder; tests pass a log that fails. Defaults to the real file.</param>
     public static async Task<OrganizeSummary> SortAsync(OrganizeOptions options, IProgress<SortProgress>? progress,
-        CancellationToken token = default)
+        CancellationToken token = default, Func<string, StreamWriter>? openLog = null)
     {
         var summary = new OrganizeSummary();
         string root = Path.GetFullPath(options.Directory);
@@ -155,19 +159,7 @@ internal static partial class MediaOrganizer
             return summary; // nothing moved yet: no log
         }
 
-        string logPath = Path.Combine(root, LogFileName);
-        bool newLog = !File.Exists(logPath);
-        await using StreamWriter? log = options.DryRun
-            ? null
-            : new StreamWriter(logPath, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true))
-            {
-                AutoFlush = true, // each move is on disk at once: a shutdown or a killed process loses no row
-            };
-        if (log is not null && newLog)
-        {
-            await log.WriteLineAsync("date;file;destination;reason");
-        }
-
+        StreamWriter? log = null;
         var dayFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         SortMove? lastMove = null;
         try
@@ -184,24 +176,29 @@ internal static partial class MediaOrganizer
                 string fileName = Path.GetFileName(filePath);
                 progress?.Report(new SortProgress(SortStage.Sorting, i, files.Length, fileName, lastMove, summary.Copy()));
 
+                // Opened right before the first file: a run cancelled before it leaves no log, and one that cannot
+                // write its log moves nothing.
+                if (!options.DryRun)
+                {
+                    log ??= openLog is null ? await OpenLogAsync(root) : openLog(root);
+                }
+
                 string destination;
                 string reason;
+                string? movedTo;
                 try
                 {
-                    (destination, reason) = await ProcessFileAsync(root, filePath, times[i], options, duplicates, classifier, summary);
+                    (destination, reason, movedTo) = await ProcessFileAsync(root, filePath, times[i], options, duplicates, classifier, summary);
                 }
                 catch (Exception ex)
                 {
                     summary.Failed++;
-                    (destination, reason) = (Error, ex.Message);
+                    (destination, reason, movedTo) = (Error, ex.Message, null);
                 }
 
                 SortDestination kind = KindOf(destination);
-                if (kind == SortDestination.DayFolder && dayFolders.Add(destination))
-                {
-                    summary.DayFolders = dayFolders.Count;
-                }
-
+                bool newDayFolder = kind == SortDestination.DayFolder && dayFolders.Add(destination);
+                summary.DayFolders = dayFolders.Count;
                 lastMove = new SortMove(fileName, destination, kind, reason);
                 summary.Moves.Add(lastMove);
                 if (log is null)
@@ -209,13 +206,38 @@ internal static partial class MediaOrganizer
                     continue;
                 }
 
-                await log.WriteLineAsync(string.Join(';',
-                    Csv(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
-                    Csv(fileName), Csv(destination), Csv(reason)));
+                try
+                {
+                    await log.WriteLineAsync(string.Join(';',
+                        Csv(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
+                        Csv(fileName), Csv(destination), Csv(reason)));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Every move must be in the log: put this file back and stop, keeping the result of the others.
+                    string? stuck = movedTo is null ? null : MoveBack(movedTo, filePath);
+                    if (movedTo is not null && stuck is null)
+                    {
+                        Uncount(summary, kind);
+                        summary.Moves.RemoveAt(summary.Moves.Count - 1);
+                        lastMove = summary.Moves.LastOrDefault();
+                        if (newDayFolder)
+                        {
+                            dayFolders.Remove(destination);
+                            summary.DayFolders = dayFolders.Count;
+                        }
+                    }
+
+                    summary.LogFailed = stuck is null
+                        ? $"The run log could not be written ({ex.Message}), so the sort stopped; {fileName} was left where it was."
+                        : $"The run log could not be written ({ex.Message}), so the sort stopped; {fileName} could not be put back and is at {stuck}.";
+                    break;
+                }
             }
         }
         finally
         {
+            await CloseLogAsync(log);
             if (!options.DryRun)
             {
                 SaveCache(cache, summary);
@@ -224,6 +246,64 @@ internal static partial class MediaOrganizer
 
         progress?.Report(new SortProgress(SortStage.Sorting, summary.Processed, files.Length, null, lastMove, summary.Copy()));
         return summary;
+    }
+
+    /// <summary>Opens the run log for appending, each row written to disk at once; a new log gets its header.</summary>
+    private static async Task<StreamWriter> OpenLogAsync(string root)
+    {
+        string path = Path.Combine(root, LogFileName);
+        bool isNew = !File.Exists(path);
+        var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 1);
+        var log = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew))
+        {
+            AutoFlush = true, // each move is on disk at once: a shutdown or a killed process loses no row
+        };
+        if (isNew)
+        {
+            await log.WriteLineAsync("date;file;destination;reason");
+        }
+
+        return log;
+    }
+
+    private static async Task CloseLogAsync(StreamWriter? log)
+    {
+        try
+        {
+            if (log is not null)
+            {
+                await log.DisposeAsync();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A row that failed was already handled; the error that stopped the run is the one that counts.
+        }
+    }
+
+    /// <summary>Moves a file back where it was; returns null when it is back, or where it stays when it cannot be.</summary>
+    private static string? MoveBack(string movedTo, string original)
+    {
+        try
+        {
+            File.Move(movedTo, original);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return movedTo;
+        }
+    }
+
+    private static void Uncount(OrganizeSummary summary, SortDestination kind)
+    {
+        switch (kind)
+        {
+            case SortDestination.DayFolder: summary.Dated--; break;
+            case SortDestination.Duplicates: summary.Duplicates--; break;
+            case SortDestination.Classified: summary.Classified--; break;
+            case SortDestination.Review: summary.Review--; break;
+        }
     }
 
     /// <summary>
@@ -310,7 +390,8 @@ internal static partial class MediaOrganizer
         }
     }
 
-    private static async Task<(string Destination, string Reason)> ProcessFileAsync(
+    /// <summary>Decides where one file goes and moves it there (unless previewing); MovedTo is where it now is, if it moved.</summary>
+    private static async Task<(string Destination, string Reason, string? MovedTo)> ProcessFileAsync(
         string root, string filePath, FileTimes times, OrganizeOptions options,
         DuplicateFinder? duplicates, ContentClassifier? classifier, OrganizeSummary summary)
     {
@@ -321,9 +402,9 @@ internal static partial class MediaOrganizer
         // 1. Exact duplicates.
         if (duplicates?.FindDuplicate(filePath) is { } original)
         {
-            MoveToFolder(filePath, Path.Combine(root, DuplicatesFolder), options.DryRun);
+            string moved = MoveToFolder(filePath, Path.Combine(root, DuplicatesFolder), options.DryRun);
             summary.Duplicates++;
-            return (DuplicatesFolder, $"exact duplicate of {original}");
+            return (DuplicatesFolder, $"exact duplicate of {original}", options.DryRun ? null : moved);
         }
 
         MediaMetadata metadata = MediaMetadata.Read(filePath);
@@ -338,7 +419,7 @@ internal static partial class MediaOrganizer
                 string moved = MoveToFolder(filePath, Path.Combine(root, ClassifiedFolder), options.DryRun);
                 Relocate(duplicates, filePath, moved, options.DryRun);
                 summary.Classified++;
-                return (ClassifiedFolder, classifiedReason);
+                return (ClassifiedFolder, classifiedReason, options.DryRun ? null : moved);
             }
         }
 
@@ -353,7 +434,7 @@ internal static partial class MediaOrganizer
                 string moved = MoveToFolder(filePath, Path.Combine(root, ReviewFolder), options.DryRun);
                 Relocate(duplicates, filePath, moved, options.DryRun);
                 summary.Review++;
-                return (ReviewFolder, string.Join(", ", reasons.Select(r => r.Text)));
+                return (ReviewFolder, string.Join(", ", reasons.Select(r => r.Text)), options.DryRun ? null : moved);
             }
         }
 
@@ -368,7 +449,7 @@ internal static partial class MediaOrganizer
         if (File.Exists(destinationPath))
         {
             summary.LeftInPlace++;
-            return (NotMoved, $"a file with that name already exists in {dateFolder}");
+            return (NotMoved, $"a file with that name already exists in {dateFolder}", null);
         }
 
         if (!options.DryRun)
@@ -380,7 +461,7 @@ internal static partial class MediaOrganizer
 
         summary.Dated++;
         string reason = dateNote ?? "earliest date";
-        return (dateFolder, classification is not null ? $"{reason}; {classification}" : reason);
+        return (dateFolder, classification is not null ? $"{reason}; {classification}" : reason, options.DryRun ? null : destinationPath);
     }
 
     /// <summary>

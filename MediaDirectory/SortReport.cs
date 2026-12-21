@@ -7,6 +7,11 @@ internal static class SortReport
     public static IReadOnlyList<string> Notes(OrganizeSummary counts, bool preview)
     {
         List<string> notes = [];
+        if (counts.LogFailed is not null)
+        {
+            notes.Add(counts.LogFailed + " The files not reached yet are where they were.");
+        }
+
         if (counts.LeftInPlace > 0)
         {
             notes.Add(preview

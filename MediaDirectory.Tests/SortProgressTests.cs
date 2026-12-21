@@ -225,7 +225,7 @@ public class SortProgressTests
         List<string[]> seen = [];
         var steps = new Steps(p =>
         {
-            if (p.Stage == SortStage.Sorting && p.CurrentFile is not null)
+            if (p.Stage == SortStage.Sorting && p.CurrentFile is not null && p.Done > 0) // the log opens with the first file
             {
                 using var stream = new FileStream(dir.Combine(MediaOrganizer.LogFileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 using var reader = new StreamReader(stream);
@@ -235,8 +235,8 @@ public class SortProgressTests
 
         await MediaOrganizer.SortAsync(Options(dir.Path), steps);
 
-        Assert.Equal([1, 2], seen.Select(lines => lines.Length)); // a killed process would lose no row already moved
-        Assert.Contains(";2020-05-05;", seen[1][1]);
+        Assert.Equal([2], seen.Select(lines => lines.Length)); // header and a.jpg: a killed process would lose no row already moved
+        Assert.Contains(";2020-05-05;", seen[0][1]);
     }
 
     [Fact]
@@ -341,5 +341,74 @@ public class SortProgressTests
 
         Assert.Equal((new DateTime(2021, 3, 3), (string?)null),
             MediaOrganizer.GetEarliestDate(@"C:\inbox", times, "scan.jpg", new DateTime(1980, 1, 1)));
+    }
+    [Fact]
+    public async Task A_log_row_that_cannot_be_written_puts_its_file_back_and_stops_with_a_note()
+    {
+        using var dir = new TempFolder();
+        string a = dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        string b = dir.WriteJpeg("b.jpg", 4032, 3024, "Canon", "EOS", "2021:06:06 10:00:00", "b");
+
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(Options(dir.Path), null,
+            openLog: _ => new StreamWriter(new FailingStream()) { AutoFlush = true });
+
+        Assert.True(File.Exists(a)); // moved, then put back: no move without its row
+        Assert.True(File.Exists(b)); // never reached
+        Assert.Empty(summary.Moves);
+        Assert.Equal((0, 0), (summary.Dated, summary.DayFolders));
+        Assert.Contains("a.jpg was left where it was", summary.LogFailed);
+        Assert.Contains(summary.LogFailed!, SortReport.Notes(summary, preview: false)[0]);
+    }
+
+    [Fact]
+    public async Task The_files_logged_before_a_log_failure_stay_sorted_and_counted()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        string b = dir.WriteJpeg("b.jpg", 4032, 3024, "Canon", "EOS", "2021:06:06 10:00:00", "b");
+        var log = new FailingStream(goodWrites: 1);
+
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(Options(dir.Path), null,
+            openLog: _ => new StreamWriter(log) { AutoFlush = true });
+
+        Assert.True(File.Exists(dir.Combine("2020-05-05", "a.jpg")));
+        Assert.True(File.Exists(b));
+        Assert.Equal(("a.jpg", 1, 1), (Assert.Single(summary.Moves).FileName, summary.Dated, summary.DayFolders));
+        Assert.Contains("a.jpg", log.Text);
+        Assert.NotNull(summary.LogFailed);
+    }
+
+    [Fact]
+    public async Task A_file_that_cannot_be_put_back_after_a_log_failure_is_named_with_where_it_is()
+    {
+        using var dir = new TempFolder();
+        string a = dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        // Something takes the old name before the file can go back.
+        var log = new FailingStream(onFail: () => File.WriteAllText(a, "a new file"));
+
+        OrganizeSummary summary = await MediaOrganizer.SortAsync(Options(dir.Path), null,
+            openLog: _ => new StreamWriter(log) { AutoFlush = true });
+
+        string sorted = dir.Combine("2020-05-05", "a.jpg");
+        Assert.True(File.Exists(sorted));
+        Assert.Equal("a new file", File.ReadAllText(a)); // not overwritten
+        Assert.Contains($"could not be put back and is at {sorted}", summary.LogFailed);
+        Assert.Equal(1, summary.Dated); // it did move
+    }
+
+    [Fact]
+    public async Task A_preview_never_opens_the_log()
+    {
+        using var dir = new TempFolder();
+        dir.WriteJpeg("a.jpg", 4032, 3024, "Canon", "EOS", "2020:05:05 10:00:00", "a");
+        bool opened = false;
+
+        await MediaOrganizer.SortAsync(Options(dir.Path) with { DryRun = true }, null, openLog: _ =>
+        {
+            opened = true;
+            return new StreamWriter(new MemoryStream());
+        });
+
+        Assert.False(opened);
     }
 }

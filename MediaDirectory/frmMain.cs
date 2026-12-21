@@ -1,4 +1,4 @@
-namespace MediaDirectory;
+﻿namespace MediaDirectory;
 
 /// <summary>
 /// The main window: a side menu with the sections and, on the right, the section that is open. Sections keep running
@@ -52,9 +52,10 @@ internal sealed class frmMain : Form
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
 
-        _sort = new SortView(settings, Save);
-        _near = new NearDuplicatesView(settings, Save);
-        _compress = new CompressView(settings, Save);
+        var gate = new OperationGate(); // one operation at a time, whichever page started it
+        _sort = new SortView(settings, Save, gate);
+        _near = new NearDuplicatesView(settings, Save, gate);
+        _compress = new CompressView(settings, Save, gate);
         _settingsView = new SettingsView(settings, Save);
         _settingsView.Changed += (_, _) => SettingsChanged();
 

@@ -10,6 +10,7 @@ namespace MediaDirectory;
 internal sealed class NearDuplicatesView : UserControl
 {
     private const string Product = "Media Directory";
+    private readonly OperationGate _gate;
     private const int ThumbLogical = 150;
     private const string MoveColumn = "Move";
     private const string KeptColumn = "Kept";
@@ -109,10 +110,11 @@ internal sealed class NearDuplicatesView : UserControl
     private Stopwatch? _stageClock;
     private ScanStage? _stage;
 
-    public NearDuplicatesView(AppSettings settings, Action save)
+    public NearDuplicatesView(AppSettings settings, Action save, OperationGate gate)
     {
         _settings = settings;
         _save = save;
+        _gate = gate;
         Dock = DockStyle.Fill;
         BackColor = Theme.Content;
         Font = Theme.Body;
@@ -483,6 +485,13 @@ internal sealed class NearDuplicatesView : UserControl
 
     private async Task FindAsync()
     {
+        using IDisposable? turn = _gate.TryStart("A near-duplicate search", "Near duplicates");
+        if (turn is null)
+        {
+            MessageBox.Show(FindForm(), _gate.BusyMessage, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         string folder = _folder.Text.Trim();
         if (folder.Length == 0 || !Directory.Exists(folder))
         {
@@ -686,6 +695,13 @@ internal sealed class NearDuplicatesView : UserControl
         List<DataGridViewRow> rows = CheckedRows();
         if (rows.Count == 0)
         {
+            return;
+        }
+
+        using IDisposable? turn = _gate.TryStart("Moving near duplicates", "Near duplicates");
+        if (turn is null)
+        {
+            MessageBox.Show(FindForm(), _gate.BusyMessage, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
