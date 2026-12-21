@@ -65,7 +65,7 @@ internal static class SimilarFinder
                     var computed = await ImageHash.ComputeAsync(file.FullName, token).ConfigureAwait(false);
                     if (computed is { } c)
                     {
-                        cached = new CachedImage(file.FullName, file.Length, file.LastWriteTimeUtc.Ticks, c.Width, c.Height, c.Contrast, c.Hashes);
+                        cached = new CachedImage(file.FullName, file.Length, file.LastWriteTimeUtc.Ticks, c.Width, c.Height, c.Contrast, c.Hashes, c.Detail);
                     }
                 }
 
@@ -76,7 +76,7 @@ internal static class SimilarFinder
                 else
                 {
                     fresh[file.FullName] = cached;
-                    entries.Add(new ImageEntry(file.FullName, file.Length, cached.Width, cached.Height, cached.Hashes, cached.Contrast));
+                    entries.Add(new ImageEntry(file.FullName, file.Length, cached.Width, cached.Height, cached.Hashes, cached.Contrast, cached.Detail));
                 }
 
                 int n = Interlocked.Increment(ref done);
@@ -260,7 +260,7 @@ internal static class SimilarFinder
     internal static string Csv(string value) =>
         value.IndexOfAny([';', '"', '\n', '\r']) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
 
-    private sealed record CachedImage(string Path, long Size, long LastWriteTicks, int Width, int Height, double Contrast, ulong[] Hashes)
+    private sealed record CachedImage(string Path, long Size, long LastWriteTicks, int Width, int Height, double Contrast, ulong[] Hashes, byte[] Detail)
     {
         public bool Matches(FileInfo file) => Size == file.Length && LastWriteTicks == file.LastWriteTimeUtc.Ticks;
     }
@@ -284,14 +284,14 @@ internal static class SimilarFinder
             while (lines.MoveNext())
             {
                 string[] p = lines.Current.Split('\t');
-                if (p.Length == 7 && TryParseHashes(p[6], out ulong[] hashes) &&
+                if (p.Length == 8 && TryParseHashes(p[6], out ulong[] hashes) && TryParseDetail(p[7], out byte[] detail) &&
                     double.TryParse(p[5], CultureInfo.InvariantCulture, out double contrast) &&
                     long.TryParse(p[1], CultureInfo.InvariantCulture, out long size) &&
                     long.TryParse(p[2], CultureInfo.InvariantCulture, out long ticks) &&
                     int.TryParse(p[3], CultureInfo.InvariantCulture, out int width) &&
                     int.TryParse(p[4], CultureInfo.InvariantCulture, out int height))
                 {
-                    result[p[0]] = new CachedImage(p[0], size, ticks, width, height, contrast, hashes);
+                    result[p[0]] = new CachedImage(p[0], size, ticks, width, height, contrast, hashes, detail);
                 }
             }
         }
@@ -301,6 +301,20 @@ internal static class SimilarFinder
         }
 
         return result;
+    }
+
+    private static bool TryParseDetail(string text, out byte[] detail)
+    {
+        try
+        {
+            detail = Convert.FromBase64String(text);
+            return detail.Length == ImageHash.DetailSide * ImageHash.DetailSide;
+        }
+        catch (FormatException)
+        {
+            detail = [];
+            return false;
+        }
     }
 
     private static bool TryParseHashes(string text, out ulong[] hashes)
@@ -351,7 +365,8 @@ internal static class SimilarFinder
                 c.Size.ToString(CultureInfo.InvariantCulture), c.LastWriteTicks.ToString(CultureInfo.InvariantCulture),
                 c.Width.ToString(CultureInfo.InvariantCulture), c.Height.ToString(CultureInfo.InvariantCulture),
                 c.Contrast.ToString("0.##", CultureInfo.InvariantCulture),
-                string.Join(',', c.Hashes.Select(h => h.ToString(CultureInfo.InvariantCulture)))))
+                string.Join(',', c.Hashes.Select(h => h.ToString(CultureInfo.InvariantCulture))),
+                Convert.ToBase64String(c.Detail)))
                 .Prepend(CacheHeader));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

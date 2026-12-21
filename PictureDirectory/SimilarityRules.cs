@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 namespace PictureDirectory;
 
 /// <summary>One image taken into account by the similarity search. <see cref="Contrast"/>: see <see cref="ImageHash.Contrast"/>.</summary>
-internal sealed record ImageEntry(string Path, long Size, int Width, int Height, ulong[] Hashes, double Contrast = 255)
+/// <see cref="Detail"/> is the small gray picture that confirms a match (see <see cref="ImageHash.Detail"/>); without it the check is skipped.
+internal sealed record ImageEntry(string Path, long Size, int Width, int Height, ulong[] Hashes, double Contrast = 255, byte[]? Detail = null)
 {
     /// <summary>Too even to say what it shows (see <see cref="ImageHash.FlatContrast"/>): never a copy, never kept for one.</summary>
     public bool IsFlat => Contrast < ImageHash.FlatContrast;
@@ -34,6 +35,19 @@ internal static partial class SimilarityRules
     /// <summary>A copy must differ from its keeper by at least this fraction in dimensions or file size.</summary>
     public const double DefaultMinDifference = 0.20;
 
+    /// <summary>
+    /// Smallest correlation of the <see cref="ImageHash.Detail"/> pictures for a copy. Measured on a real library: WhatsApp
+    /// copies give 0.995-1.000, while different shots of the same scene taken seconds apart (often by someone else and
+    /// sent through WhatsApp) and look-alike smooth pictures stay at or below 0.985.
+    /// </summary>
+    public const double MinCorrelation = 0.99;
+
+    /// <summary>
+    /// Largest difference between the shapes (long side / short side) of a copy and its keeper. Resizing keeps the shape,
+    /// so a 4:3 photo is never a copy of a 16:9 one.
+    /// </summary>
+    public const double MaxShapeDifference = 0.03;
+
     /// <summary>Largest gap between two file numbers that still counts as one burst.</summary>
     private const int BurstNumberGap = 3;
 
@@ -52,6 +66,50 @@ internal static partial class SimilarityRules
         }
 
         return best;
+    }
+
+    /// <summary>The orientation of <paramref name="b"/> (index into its hashes) closest to <paramref name="a"/> as shown, and its distance; the first one on a tie.</summary>
+    public static (int Orientation, int Distance) BestOrientation(ImageEntry a, ImageEntry b)
+    {
+        (int orientation, int distance) best = (0, int.MaxValue);
+        for (int k = 0; k < b.Hashes.Length; k++)
+        {
+            int d = Distance(a.Hash, b.Hashes[k]);
+            if (d < best.distance)
+            {
+                best = (k, d);
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>Same shape (long side / short side), whichever way each one is turned.</summary>
+    public static bool SameShape(int widthA, int heightA, int widthB, int heightB)
+    {
+        if (Math.Min(widthA, heightA) <= 0 || Math.Min(widthB, heightB) <= 0)
+        {
+            return true; // unknown dimensions: nothing to compare
+        }
+
+        double a = (double)Math.Max(widthA, heightA) / Math.Min(widthA, heightA);
+        double b = (double)Math.Max(widthB, heightB) / Math.Min(widthB, heightB);
+        return Math.Abs(a / b - 1) <= MaxShapeDifference;
+    }
+
+    /// <summary>
+    /// The finer gray pictures agree once <paramref name="b"/> is turned the way its hash matched (see <see cref="MinCorrelation"/>).
+    /// True when either picture has no <see cref="ImageEntry.Detail"/>.
+    /// </summary>
+    public static bool LooksTheSame(ImageEntry a, ImageEntry b)
+    {
+        if (a.Detail is null || b.Detail is null)
+        {
+            return true;
+        }
+
+        byte[] turned = ImageHash.Orient(b.Detail, ImageHash.DetailSide, BestOrientation(a, b).Orientation);
+        return ImageHash.Correlation(a.Detail, turned) >= MinCorrelation;
     }
 
     /// <summary>True when the smaller value is at least <paramref name="minDifference"/> below the larger one.</summary>
@@ -128,8 +186,10 @@ internal static partial class SimilarityRules
     public static bool IsCopy(ImageEntry a, ImageEntry b, int maxDistance = DefaultMaxDistance, double minDifference = DefaultMinDifference) =>
         !a.IsFlat && !b.IsFlat &&
         Distance(a, b) <= maxDistance &&
+        SameShape(a.Width, a.Height, b.Width, b.Height) &&
         !IsBurst(a, b) &&
-        (DiffersBy(a.LongestSide, b.LongestSide, minDifference) || DiffersBy(a.Size, b.Size, minDifference));
+        (DiffersBy(a.LongestSide, b.LongestSide, minDifference) || DiffersBy(a.Size, b.Size, minDifference)) &&
+        LooksTheSame(a, b);
 
     /// <summary>
     /// Walks the images from the best one (most pixels, then biggest file) down. Images in a reviewed folder

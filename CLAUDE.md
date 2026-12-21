@@ -43,7 +43,9 @@ earliest). It does not recurse into subdirectories.
   rebuilt). Both caches drop entries of files that are gone, and are saved even when a run is cancelled.
   `FindCopies` first finds near pairs in parallel (flat arrays), then walks the greedy keeper/copy rule; a test checks it against
   the plain every-keeper walk. A move is skipped when the keeper no longer exists.
-  A lesser copy needs a hash distance <= 6 AND dimensions or file size >= 20% smaller than its keeper. Never copies:
+  A lesser copy needs a hash distance <= 6 AND dimensions or file size >= 20% smaller than its keeper AND the same shape
+  (long/short side within 3%) AND a 12x12 gray `Detail` picture (also cached) whose correlation with the keeper's, in the orientation
+  the hash matched, is >= 0.99 (measured on a real year: WhatsApp copies 0.995-1.000, other shots of the same scene <= 0.985). Never copies:
   bursts (same dimensions and names 1-3 file numbers apart, or shooting times in the name such as `IMG_20230115_103559` at most 10 s
   apart, Samsung `(1)` same-second shots; a ` (2)` after a space is a copy, not a burst) and flat pictures/videos (contrast of the
   9x8 hash grid below `ImageHash.FlatContrast`: pocket shots, blank pages, whose hashes are all zeros).

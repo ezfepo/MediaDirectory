@@ -108,6 +108,59 @@ public class SimilarityRulesTests
     public void ShotTime_reads_the_time_in_a_name(string name, string? expected) =>
         Assert.Equal(expected, SimilarityRules.ShotTime(name)?.ToString("yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture));
 
+    [Theory]
+    [InlineData(4000, 3000, 1600, 1200, true)]
+    [InlineData(3840, 2160, 2160, 3840, true)] // turned
+    [InlineData(3472, 3472, 1080, 1077, true)] // within 3%
+    [InlineData(4080, 3072, 2160, 3840, false)] // 4:3 against 9:16
+    [InlineData(3472, 3472, 1600, 1200, false)]
+    [InlineData(0, 0, 1600, 1200, true)] // unknown dimensions
+    public void SameShape_compares_long_side_over_short_side(int wa, int ha, int wb, int hb, bool expected) =>
+        Assert.Equal(expected, SimilarityRules.SameShape(wa, ha, wb, hb));
+
+    [Fact]
+    public void A_look_alike_hash_with_another_shape_is_not_a_copy()
+    {
+        // From a real library: a blurry 4:3 photo matched a 9:16 WhatsApp picture at distance 6.
+        Assert.False(SimilarityRules.IsCopy(Entry("IMG_20230918_191050.jpg", 3_700_000, 4080, 3072), Entry("IMG-20230917-WA0025.jpeg", 900_000, 2160, 3840)));
+    }
+
+    [Fact]
+    public void The_detail_pictures_must_agree_in_the_matched_orientation()
+    {
+        var random = new Random(4);
+        var keeperDetail = new byte[ImageHash.DetailSide * ImageHash.DetailSide];
+        random.NextBytes(keeperDetail);
+        var otherShot = new byte[keeperDetail.Length];
+        random.NextBytes(otherShot);
+
+        // The copy's hash matches the keeper turned a quarter (orientation 1), so its detail must agree once turned that way.
+        ulong[] copyHashes = [5, 0xF0F0F0F0F0F0F0F0, 5, 5, 5, 5, 5, 5];
+        byte[] copyDetail = keeperDetail;
+        for (int turn = 0; turn < 3; turn++)
+        {
+            copyDetail = ImageHash.Orient(copyDetail, ImageHash.DetailSide, 1); // three quarters: turning one more gives the keeper
+        }
+
+        var keeper = new ImageEntry("IMG_1.jpg", 4_000_000, 4000, 3000, [.. Enumerable.Repeat(0xF0F0F0F0F0F0F0F0, 8)], Detail: keeperDetail);
+        var copy = new ImageEntry("wa.jpg", 200_000, 1200, 1600, copyHashes, Detail: copyDetail);
+        var lookAlike = copy with { Detail = otherShot };
+
+        Assert.Equal((1, 0), SimilarityRules.BestOrientation(keeper, copy));
+        Assert.True(SimilarityRules.IsCopy(keeper, copy));
+        Assert.False(SimilarityRules.IsCopy(keeper, lookAlike));
+    }
+
+    [Fact]
+    public void Videos_of_another_shape_are_not_copies()
+    {
+        ulong[] hashes = [.. Enumerable.Repeat(0xF0F0F0F0F0F0F0F0, 8)];
+        var camera = new VideoEntry("VID_1.mp4", 80_000_000, 1920, 1080, 30, [hashes, hashes, hashes]);
+        var square = new VideoEntry("VID_2.mp4", 8_000_000, 480, 480, 30, [hashes, hashes, hashes]);
+
+        Assert.False(VideoSimilarity.IsCopy(camera, square));
+    }
+
     [Fact]
     public void Flat_pictures_are_never_copies_nor_kept_for_one()
     {
@@ -125,7 +178,7 @@ public class SimilarityRulesTests
     public void A_copy_of_a_copy_is_matched_to_the_keeper_not_to_the_other_copy()
     {
         ImageEntry a = Entry("a.jpg", 4_000_000, 4000, 3000, 0b0000);
-        ImageEntry b = Entry("b.jpg", 3_000_000, 3000, 2000, 0xFFFFFFFFFFFFFF00);
+        ImageEntry b = Entry("b.jpg", 3_000_000, 3200, 2400, 0xFFFFFFFFFFFFFF00);
         ImageEntry copy = Entry("copy.jpg", 100_000, 800, 600, 0xFFFFFFFFFFFFFF01); // 1 bit from b, far from a
         ImageEntry copyOfCopy = Entry("tiny.jpg", 10_000, 200, 150, 0xFFFFFFFFFFFFFF03);
 
@@ -258,8 +311,8 @@ public class ImageHashTests
 
     private static ImageEntry Read(string path)
     {
-        (ulong[] hashes, int w, int h, double contrast) = ImageHash.Compute(path)!.Value;
-        return new ImageEntry(path, new FileInfo(path).Length, w, h, hashes, contrast);
+        ImageSignature s = ImageHash.Compute(path)!;
+        return new ImageEntry(path, new FileInfo(path).Length, s.Width, s.Height, s.Hashes, s.Contrast, s.Detail);
     }
 
     [Fact]
@@ -304,8 +357,69 @@ public class ImageHashTests
 
         ImageEntry a = Read(Save(dir, "a.jpg", original));
 
-        Assert.True(SimilarityRules.Distance(a, Read(Save(dir, "rot.jpg", rotated))) <= SimilarityRules.DefaultMaxDistance);
-        Assert.True(SimilarityRules.Distance(a, Read(Save(dir, "mir.jpg", mirrored))) <= SimilarityRules.DefaultMaxDistance);
+        ImageEntry rot = Read(Save(dir, "rot.jpg", rotated));
+        ImageEntry mir = Read(Save(dir, "mir.jpg", mirrored));
+
+        Assert.True(SimilarityRules.Distance(a, rot) <= SimilarityRules.DefaultMaxDistance);
+        Assert.True(SimilarityRules.Distance(a, mir) <= SimilarityRules.DefaultMaxDistance);
+        // The whole rule, including the shape and the detail check in the matched orientation.
+        Assert.True(SimilarityRules.IsCopy(a, rot));
+        Assert.True(SimilarityRules.IsCopy(a, mir));
+    }
+
+    [Fact]
+    public void A_scaled_copy_passes_the_whole_rule()
+    {
+        using var dir = new TempFolder();
+        using Bitmap big = Scene(800, 600);
+        using Bitmap small = Scene(320, 240);
+
+        Assert.True(SimilarityRules.IsCopy(Read(Save(dir, "big.jpg", big)), Read(Save(dir, "small.jpg", small))));
+    }
+
+    [Fact]
+    public void Orient_turns_a_picture_the_way_the_hashes_are_numbered()
+    {
+        var random = new Random(5);
+        var gray = new byte[ImageHash.GridSize * ImageHash.GridSize];
+        random.NextBytes(gray);
+        ulong[] hashes = ImageHash.Hashes(gray);
+
+        for (int k = 0; k < ImageHash.Orientations; k++)
+        {
+            Assert.Equal(hashes[k], ImageHash.Hashes(ImageHash.Orient(gray, ImageHash.GridSize, k))[0]);
+        }
+    }
+
+    [Fact]
+    public void Detail_averages_six_by_six_blocks()
+    {
+        var gray = new byte[ImageHash.GridSize * ImageHash.GridSize];
+        for (int y = 0; y < 6; y++)
+        {
+            for (int x = 0; x < 6; x++)
+            {
+                gray[y * ImageHash.GridSize + x] = (byte)(y * 6 + x); // 0..35, average 17.5
+            }
+        }
+
+        byte[] detail = ImageHash.Detail(gray);
+
+        Assert.Equal(ImageHash.DetailSide * ImageHash.DetailSide, detail.Length);
+        Assert.Equal(17, detail[0]);
+        Assert.All(detail.Skip(1), v => Assert.Equal(0, v));
+    }
+
+    [Fact]
+    public void Correlation_ignores_brightness_and_contrast_but_not_content()
+    {
+        byte[] a = [10, 20, 30, 40];
+        byte[] brighter = [60, 80, 100, 120]; // a x 2 + 40
+        byte[] reversed = [40, 30, 20, 10];
+
+        Assert.Equal(1, ImageHash.Correlation(a, brighter), 6);
+        Assert.Equal(-1, ImageHash.Correlation(a, reversed), 6);
+        Assert.Equal(0, ImageHash.Correlation(a, [7, 7, 7, 7]));
     }
 
     [Fact]
@@ -380,11 +494,14 @@ public class SimilarFinderTests
         Assert.True(File.Exists(dir.Combine(SimilarFinder.LogFileName)));
     }
 
+    /// <summary>A valid detail picture for a cache line.</summary>
+    private static readonly string Detail = Convert.ToBase64String(new byte[ImageHash.DetailSide * ImageHash.DetailSide]);
+
     private static string CacheLine(string path, int width, int height, ulong hash)
     {
         var file = new FileInfo(path);
         return string.Join('\t', path, file.Length, file.LastWriteTimeUtc.Ticks, width, height, 100,
-            string.Join(',', Enumerable.Repeat(hash, 8)));
+            string.Join(',', Enumerable.Repeat(hash, 8)), Detail);
     }
 
     private static void WriteCache(TempFolder dir, params string[] lines) =>
@@ -442,7 +559,7 @@ public class SimilarFinderTests
         Scene(dir.Combine("a/one.jpg"), 800, 600);
         string unreadable = dir.Write("a/broken.jpg", "not an image"); // still there, but not read this time
         string gone = Path.Combine(dir.Path, "gone", "old.jpg");
-        string Line(string path) => string.Join('\t', path, 1, 1, 10, 10, 100, string.Join(',', Enumerable.Repeat(7UL, 8)));
+        string Line(string path) => string.Join('\t', path, 1, 1, 10, 10, 100, string.Join(',', Enumerable.Repeat(7UL, 8)), Detail);
         WriteCache(dir, Line(unreadable), Line(gone));
 
         SimilarFinder.Run(new SimilarOptions(dir.Path, MoveCopies: false), null);

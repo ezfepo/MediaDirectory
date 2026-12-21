@@ -52,6 +52,7 @@ internal static class VideoSimilarity
     public static bool IsCopy(VideoEntry a, VideoEntry b, int maxDistance = DefaultMaxDistance, double minDifference = SimilarityRules.DefaultMinDifference) =>
         !a.IsFlat && !b.IsFlat &&
         SameLength(a.Seconds, b.Seconds) &&
+        SimilarityRules.SameShape(a.Width, a.Height, b.Width, b.Height) &&
         VideoFingerprint.Distance(a.FrameHashes, b.FrameHashes) <= maxDistance &&
         (SimilarityRules.DiffersBy(a.LongestSide, b.LongestSide, minDifference) || SimilarityRules.DiffersBy(a.Size, b.Size, minDifference));
 
