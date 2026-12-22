@@ -15,7 +15,20 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        Application.Run(new frmMain());
+        // The window only opens on the person's own settings: without their library a sort would miss its duplicates.
+        AppSettings? settings = AppSettings.LoadOrGiveUp(
+            () => AppSettings.Load(AppSettings.DefaultPath, AppSettings.LegacyLibraryPath,
+                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
+            problem => MessageBox.Show(
+                $"{problem}{Environment.NewLine}{Environment.NewLine}Media Directory does not open without your settings, " +
+                "so that nothing is sorted or saved without your library.",
+                "Media Directory", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) == DialogResult.Retry);
+        if (settings is null)
+        {
+            return 0;
+        }
+
+        Application.Run(new frmMain(settings));
         return 0;
     }
 

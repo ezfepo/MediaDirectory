@@ -6,8 +6,9 @@ namespace MediaDirectory;
 /// <summary>
 /// The person's preferences, kept as JSON in <c>%LocalAppData%\MediaDirectory\settings.json</c>. Loading never throws:
 /// a missing or broken file gives the defaults (a broken one is kept next to it as <c>.bad</c>), and values out of
-/// range are pulled back into range. A file that exists but cannot be read (in use, no access) also gives the defaults,
-/// but then nothing is saved, so the person's real settings are never written over.
+/// range are pulled back into range. A file that exists but cannot be read (in use, no access), or a broken one whose copy
+/// cannot be kept, gives defaults marked <see cref="NotRead"/> that are never saved, so the only copy of the person's
+/// settings is never written over; the window does not open on them (<see cref="LoadOrGiveUp"/>).
 /// </summary>
 internal sealed class AppSettings
 {
@@ -75,7 +76,11 @@ internal sealed class AppSettings
         {
             if (ReadText(path) is not { } text)
             {
-                settings = new() { NotRead = $"{path} could not be read (in use by another program, or no access)" };
+                settings = new()
+                {
+                    NotRead = $"{path} could not be read: another program has it open, or this account cannot read it. " +
+                        "Close that program and try again.",
+                };
             }
             else
             {
@@ -85,8 +90,14 @@ internal sealed class AppSettings
                 }
                 catch (JsonException)
                 {
-                    KeepBrokenCopy(path);
-                    settings = new();
+                    // The defaults may only replace a broken file once a copy of it is kept: it is the only one.
+                    settings = KeepBrokenCopy(path)
+                        ? new()
+                        : new()
+                        {
+                            NotRead = $"{path} is damaged, and a copy of it could not be kept as {Path.GetFileName(path)}.bad. " +
+                                "Move it somewhere else to start with the default settings, then try again.",
+                        };
                 }
             }
         }
@@ -176,10 +187,33 @@ internal sealed class AppSettings
     }
 
     /// <summary>
-    /// Why the settings file could not be read, so these are only defaults that are not saved; null when it was read.
+    /// Why the settings file could not be read, and what to do about it, so these are only defaults that are not saved;
+    /// null when it was read.
     /// </summary>
     [JsonIgnore]
     public string? NotRead { get; private set; }
+
+    /// <summary>
+    /// Loads the settings, again each time they could not be read and <paramref name="tryAgain"/> (shown the problem) says so.
+    /// Null when the person gives up: the app must not run on defaults while their real settings are on disk, or it
+    /// would sort without their library.
+    /// </summary>
+    public static AppSettings? LoadOrGiveUp(Func<AppSettings> load, Func<string, bool> tryAgain)
+    {
+        while (true)
+        {
+            AppSettings settings = load();
+            if (settings.NotRead is not { } problem)
+            {
+                return settings;
+            }
+
+            if (!tryAgain(problem))
+            {
+                return null;
+            }
+        }
+    }
 
     /// <summary>The file's text, trying for about a second while another program holds it; null when it cannot be read.</summary>
     private static string? ReadText(string path)
@@ -215,14 +249,16 @@ internal sealed class AppSettings
         }
     }
 
-    private static void KeepBrokenCopy(string path)
+    private static bool KeepBrokenCopy(string path)
     {
         try
         {
             File.Copy(path, path + ".bad", overwrite: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            return false;
         }
     }
 }

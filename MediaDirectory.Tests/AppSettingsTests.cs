@@ -193,7 +193,7 @@ public class SortSummaryTests
         Assert.Equal("2 sorted, cancelled", SortReport.ShortSummary(new OrganizeSummary { Dated = 2, Cancelled = true }));
 
     [Fact]
-    public void A_broken_settings_file_whose_copy_cannot_be_kept_still_loads_the_defaults()
+    public void A_broken_settings_file_whose_copy_cannot_be_kept_is_never_saved_over()
     {
         using var temp = new TempFolder();
         string path = temp.Write("settings.json", "{ not json");
@@ -206,7 +206,63 @@ public class SortSummaryTests
         }
 
         Assert.Equal("", settings.LibraryPath);
+        Assert.Contains("is damaged", settings.NotRead);
+        Assert.Contains("settings.json.bad", settings.NotRead);
+        Assert.False(settings.Save(path)); // the broken file is the only copy of the settings
+        Assert.Equal("{ not json", File.ReadAllText(path));
         Assert.Equal("an older broken copy", File.ReadAllText(bad));
+    }
+
+    [Fact]
+    public void Settings_that_were_read_are_used_without_asking()
+    {
+        var read = new AppSettings { LibraryPath = @"D:\Pictures" };
+        int asked = 0;
+
+        AppSettings? settings = AppSettings.LoadOrGiveUp(() => read, _ => { asked++; return true; });
+
+        Assert.Same(read, settings);
+        Assert.Equal(0, asked);
+    }
+
+    [Fact]
+    public void Settings_in_use_are_read_again_when_the_person_tries_again()
+    {
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json", """{ "LibraryPath": "D:\\Pictures" }""");
+        var holder = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var problems = new List<string>();
+
+        AppSettings? settings = AppSettings.LoadOrGiveUp(() => AppSettings.Load(path), problem =>
+        {
+            problems.Add(problem);
+            holder.Dispose(); // the person closes the other program, then clicks Retry
+            return true;
+        });
+
+        Assert.Equal(@"D:\Pictures", settings?.LibraryPath);
+        Assert.Null(settings?.NotRead);
+        Assert.Single(problems);
+        Assert.Contains("could not be read", problems[0]);
+    }
+
+    [Fact]
+    public void Giving_up_on_settings_that_cannot_be_read_opens_nothing_and_saves_nothing()
+    {
+        using var temp = new TempFolder();
+        string real = """{ "LibraryPath": "D:\\Pictures" }""";
+        string path = temp.Write("settings.json", real);
+        int asked = 0;
+
+        AppSettings? settings;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            settings = AppSettings.LoadOrGiveUp(() => AppSettings.Load(path), _ => ++asked < 2); // Retry once, then Cancel
+        }
+
+        Assert.Null(settings);
+        Assert.Equal(2, asked);
+        Assert.Equal(real, File.ReadAllText(path));
     }
 
     [Fact]
