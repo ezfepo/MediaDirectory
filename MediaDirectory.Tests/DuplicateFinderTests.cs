@@ -20,6 +20,43 @@ public class DuplicateFinderTests
     }
 
     [Fact]
+    public void The_compressors_temporary_output_is_not_a_library_file()
+    {
+        using var dir = new TempFolder();
+        dir.Write("lib/2020/clip.compressing.mp4", "same bytes");
+        string incoming = dir.Write("lib/new.mp4", "same bytes");
+
+        DuplicateFinder finder = Create(dir, dir.Combine("lib"), incoming);
+
+        Assert.Equal(0, finder.LibraryFileCount); // the incoming file is not counted, and the temporary one is skipped
+        Assert.Null(finder.FindDuplicate(incoming));
+    }
+
+    [Fact]
+    public void A_file_is_never_a_duplicate_of_the_compression_record_of_its_own_path()
+    {
+        using var dir = new TempFolder();
+        string video = dir.Write("lib/inbox/clip.mov", "the only copy");
+        string copy = dir.Write("lib/inbox/clip copy.mov", "the only copy");
+        // Left behind by a compression that failed after recording the original.
+        dir.Write("lib/" + VideoCompressor.CompressedListFileName, $"13\t{HashCache.ComputeHash(video)}\t{video}\r\n");
+
+        DuplicateFinder finder = Create(dir, dir.Combine("lib"), video, copy);
+
+        Assert.Null(finder.FindDuplicate(video));
+        Assert.NotNull(finder.FindDuplicate(copy)); // a real copy is still caught
+    }
+
+    [Theory]
+    [InlineData("clip.mp4", true)]
+    [InlineData("clip.compressing.mp4", false)]
+    [InlineData(@"C:\x\CLIP.Compressing.MOV", false)]
+    [InlineData("compressing.mp4", true)]
+    [InlineData("notes.txt", false)]
+    public void IsSupported_leaves_out_the_compressors_temporary_files(string name, bool expected) =>
+        Assert.Equal(expected, MediaOrganizer.IsSupported(name));
+
+    [Fact]
     public void Same_size_but_different_content_is_not_a_duplicate()
     {
         using var dir = new TempFolder();

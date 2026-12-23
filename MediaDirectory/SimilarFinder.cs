@@ -21,6 +21,12 @@ internal sealed record SimilarCandidate(
         m.Keeper.Width, m.Keeper.Height, m.Copy.Width, m.Copy.Height, IsVideo: true);
 }
 
+/// <summary>What a near-duplicate search is doing.</summary>
+internal enum ScanStage { ReadingPictures, ComparingPictures, ReadingVideos, ComparingVideos }
+
+/// <summary>Progress of a near-duplicate search: <paramref name="Total"/> is 0 while the stage cannot be counted.</summary>
+internal sealed record ScanProgress(ScanStage Stage, int Done, int Total);
+
 internal sealed record SimilarSummary(int ImagesScanned, int Unreadable, IReadOnlyList<SimilarMatch> Matches, int Moved, int Failed);
 
 /// <summary>
@@ -32,6 +38,7 @@ internal static class SimilarFinder
     public const string SimilarFolder = "_similar";
     public const string LogFileName = "_similar-log.csv";
     public const string CacheFileName = "_similarity-cache.tsv";
+    public const string ReportFileName = "_similar-report.csv";
 
     /// <summary>First line of the cache; a cache made by another version of the hash is ignored and rebuilt.</summary>
     internal static readonly string CacheHeader = $"#mediadirectory-similarity v{ImageHash.Version}";
@@ -42,7 +49,9 @@ internal static class SimilarFinder
     public static SimilarSummary Run(SimilarOptions options, IProgress<string>? progress, CancellationToken cancellationToken = default) =>
         RunAsync(options, progress, cancellationToken).GetAwaiter().GetResult();
 
-    public static async Task<SimilarSummary> RunAsync(SimilarOptions options, IProgress<string>? progress, CancellationToken cancellationToken = default)
+    /// <param name="scan">Optional: how many pictures were read so far, for a progress bar.</param>
+    public static async Task<SimilarSummary> RunAsync(SimilarOptions options, IProgress<string>? progress, CancellationToken cancellationToken = default,
+        IProgress<ScanProgress>? scan = null)
     {
         string root = Path.GetFullPath(options.Root);
         List<FileInfo> files = [.. EnumerateImages(root)];
@@ -53,6 +62,7 @@ internal static class SimilarFinder
         var fresh = new System.Collections.Concurrent.ConcurrentDictionary<string, CachedImage>(StringComparer.OrdinalIgnoreCase);
         int done = 0;
         int unreadable = 0;
+        scan?.Report(new ScanProgress(ScanStage.ReadingPictures, 0, files.Count));
 
         try
         {
@@ -84,6 +94,11 @@ internal static class SimilarFinder
                 {
                     progress?.Report($"Reading images: {n} of {files.Count}");
                 }
+
+                if (n % 5 == 0 || n == files.Count)
+                {
+                    scan?.Report(new ScanProgress(ScanStage.ReadingPictures, n, files.Count));
+                }
             }).ConfigureAwait(false);
         }
         finally
@@ -93,6 +108,7 @@ internal static class SimilarFinder
         }
 
         progress?.Report($"Comparing {entries.Count} images...");
+        scan?.Report(new ScanProgress(ScanStage.ComparingPictures, 0, 0));
         List<SimilarMatch> matches = SimilarityRules.FindCopies(entries, options.MaxDistance, options.MinDifference, cancellationToken);
 
         (int moved, int failed) = options.MoveCopies
@@ -113,8 +129,10 @@ internal static class SimilarFinder
     /// written (open in Excel, for instance) nothing is moved and an <see cref="IOException"/> says why. If a row still cannot
     /// be written, that file is moved back and the run stops with the same exception.
     /// </remarks>
+    /// <param name="openLog">Opens the move log for a root; tests pass a log that fails. Defaults to the real file.</param>
     public static (int Moved, int Failed) MoveCopies(string root, IEnumerable<SimilarCandidate> candidates,
-        IProgress<string>? progress, CancellationToken cancellationToken = default, ICollection<SimilarCandidate>? movedFiles = null)
+        IProgress<string>? progress, CancellationToken cancellationToken = default, ICollection<SimilarCandidate>? movedFiles = null,
+        Func<string, StreamWriter>? openLog = null)
     {
         List<SimilarCandidate> list = [.. candidates];
         if (list.Count == 0)
@@ -125,57 +143,96 @@ internal static class SimilarFinder
         StreamWriter? log = null;
         int moved = 0;
         int failed = 0;
-        foreach (SimilarCandidate c in list)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath) || SimilarityRules.IsInReviewedFolder(c.CopyPath))
+            foreach (SimilarCandidate c in list)
             {
-                failed++;
-                continue;
-            }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath) || SimilarityRules.IsInReviewedFolder(c.CopyPath))
+                {
+                    failed++;
+                    continue;
+                }
 
-            log ??= OpenLog(root);
-            string destination;
+                log ??= (openLog ?? OpenLog)(root);
+                string destination;
+                try
+                {
+                    destination = MoveToSimilarFolder(c.CopyPath, Path.Combine(root, SimilarFolder));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    failed++; // locked or no permission: it stays where it is
+                    continue;
+                }
+
+                try
+                {
+                    log.WriteLine(Row(c, destination));
+                    log.Flush();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Closed without writing what is left of the row: if the error passes, the log must not claim this move.
+                    DiscardLog(log);
+                    log = null;
+                    try
+                    {
+                        File.Move(destination, c.CopyPath); // back where it was, so no move goes unrecorded
+                    }
+                    catch (Exception undo) when (undo is IOException or UnauthorizedAccessException)
+                    {
+                        throw new IOException($"Could not write {LogFileName}, and {c.CopyPath} could not be moved back: it is at {destination}.", ex);
+                    }
+
+                    throw new IOException($"Could not write {LogFileName}; {c.CopyPath} was left where it was.", ex);
+                }
+
+                moved++;
+                movedFiles?.Add(c);
+                progress?.Report($"Moved {moved}");
+            }
+        }
+        finally
+        {
             try
             {
-                destination = MoveToSimilarFolder(c.CopyPath, Path.Combine(root, SimilarFolder));
+                log?.Dispose(); // also when cancelled or stopped by an error
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                failed++; // locked or no permission: it stays where it is
-                continue;
+                // the row that failed is still buffered; every logged move was flushed already
             }
-
-            try
-            {
-                log.WriteLine(Row(c, destination));
-                log.Flush();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                File.Move(destination, c.CopyPath); // back where it was, so no move goes unrecorded
-                throw new IOException($"Could not write {LogFileName}; {c.CopyPath} was left where it was.", ex);
-            }
-
-            moved++;
-            movedFiles?.Add(c);
-            progress?.Report($"Moved {moved}");
         }
 
-        log?.Dispose();
         return (moved, failed);
+    }
+
+    /// <summary>Closes the log's file without flushing the writer, so a half-written row is dropped.</summary>
+    private static void DiscardLog(StreamWriter log)
+    {
+        try
+        {
+            log.BaseStream.Dispose();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     /// <summary>Opens the move log for appending (writing its header when it is new).</summary>
     private static StreamWriter OpenLog(string root)
     {
         string path = Path.Combine(root, LogFileName);
+        StreamWriter? writer = null;
         try
         {
             Directory.CreateDirectory(root);
             bool isNew = !File.Exists(path) || new FileInfo(path).Length == 0;
-            var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
-            var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew));
+            // Unbuffered: a row that fails is not kept in memory to be written later, after its file was moved back.
+            var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 1);
+            // A buffer far longer than any row: each row reaches the file in one write, never half of it.
+            writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew), bufferSize: 65536);
             if (isNew)
             {
                 writer.WriteLine("kept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions;moved_to");
@@ -186,6 +243,11 @@ internal static class SimilarFinder
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            if (writer is not null)
+            {
+                DiscardLog(writer); // not left open until the garbage collector finds it
+            }
+
             throw new IOException($"Nothing was moved: {LogFileName} cannot be written (is it open in another program?).", ex);
         }
     }
@@ -193,7 +255,7 @@ internal static class SimilarFinder
     /// <summary>Report of the matches that were found, for the dry run (nothing is moved).</summary>
     public static string WriteReport(string root, IEnumerable<SimilarMatch> matches)
     {
-        string path = Path.Combine(root, "_similar-report.csv");
+        string path = Path.Combine(root, ReportFileName);
         var sb = new StringBuilder("\uFEFFkept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions\r\n");
         foreach (SimilarMatch m in matches)
         {
@@ -251,14 +313,11 @@ internal static class SimilarFinder
     internal static string Row(string keeper, string copy, int distance, long keeperSize, long copySize,
         int keeperWidth, int keeperHeight, int copyWidth, int copyHeight, string? destination)
     {
-        string row = string.Join(';', Csv(keeper), Csv(copy), distance.ToString(CultureInfo.InvariantCulture),
+        string row = string.Join(CsvField.Separator, CsvField.Of(keeper), CsvField.Of(copy), distance.ToString(CultureInfo.InvariantCulture),
             keeperSize.ToString(CultureInfo.InvariantCulture), copySize.ToString(CultureInfo.InvariantCulture),
             $"{keeperWidth}x{keeperHeight}", $"{copyWidth}x{copyHeight}");
-        return destination is null ? row : $"{row};{Csv(destination)}";
+        return destination is null ? row : $"{row}{CsvField.Separator}{CsvField.Of(destination)}";
     }
-
-    internal static string Csv(string value) =>
-        value.IndexOfAny([';', '"', '\n', '\r']) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
 
     private sealed record CachedImage(string Path, long Size, long LastWriteTicks, int Width, int Height, double Contrast, ulong[] Hashes, byte[] Detail)
     {

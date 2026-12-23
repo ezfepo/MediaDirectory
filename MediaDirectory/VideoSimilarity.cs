@@ -105,7 +105,9 @@ internal static class VideoSimilarity
         return matches;
     }
 
-    public static async Task<VideoSimilarSummary> RunAsync(VideoSimilarOptions options, IProgress<string>? progress, CancellationToken token = default)
+    /// <param name="scan">Optional: how many videos were read so far, for a progress bar.</param>
+    public static async Task<VideoSimilarSummary> RunAsync(VideoSimilarOptions options, IProgress<string>? progress, CancellationToken token = default,
+        IProgress<ScanProgress>? scan = null)
     {
         string root = System.IO.Path.GetFullPath(options.Root);
         List<string> files = [.. VideoCompressor.FindVideos(root, includeSubfolders: true).Where(f => !SimilarFinder.IsInSideFolder(root, f))];
@@ -116,6 +118,7 @@ internal static class VideoSimilarity
         var fresh = new System.Collections.Concurrent.ConcurrentDictionary<string, CachedVideo>(StringComparer.OrdinalIgnoreCase);
         int done = 0;
         int unreadable = 0;
+        scan?.Report(new ScanProgress(ScanStage.ReadingVideos, 0, files.Count));
 
         try
         {
@@ -142,7 +145,9 @@ internal static class VideoSimilarity
                     entries.Add(new VideoEntry(path, file.Length, video.Width, video.Height, video.Seconds, video.FrameHashes, video.Contrast));
                 }
 
-                progress?.Report($"Reading videos: {Interlocked.Increment(ref done)} of {files.Count}");
+                int n = Interlocked.Increment(ref done);
+                progress?.Report($"Reading videos: {n} of {files.Count}");
+                scan?.Report(new ScanProgress(ScanStage.ReadingVideos, n, files.Count));
             });
         }
         finally
@@ -152,6 +157,7 @@ internal static class VideoSimilarity
         }
 
         progress?.Report("Comparing videos...");
+        scan?.Report(new ScanProgress(ScanStage.ComparingVideos, 0, 0));
         List<VideoMatch> matches = FindCopies(entries, options.MaxDistance, options.MinDifference, token);
 
         (int moved, int failed) = options.MoveCopies

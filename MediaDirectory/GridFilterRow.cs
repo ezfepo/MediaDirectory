@@ -19,6 +19,7 @@ internal sealed class GridFilterRow : Panel
     private readonly Dictionary<string, string> _sources = [];
 
     private DataTable? _table;
+    private string _extra = "";
 
     public GridFilterRow(DataGridView grid)
     {
@@ -35,6 +36,18 @@ internal sealed class GridFilterRow : Panel
 
     /// <summary>Raised after the filter of the table's default view changed.</summary>
     public event EventHandler? Filtered;
+
+    /// <summary>A condition added to the boxes' ones, such as the group a tile above the grid shows; empty for none.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string Extra
+    {
+        get => _extra;
+        set
+        {
+            _extra = value;
+            Apply();
+        }
+    }
 
     public void Build(DataTable table, string[] listColumns, Dictionary<string, string> sources)
     {
@@ -94,6 +107,7 @@ internal sealed class GridFilterRow : Panel
 
     public void Clear()
     {
+        _extra = "";
         foreach (Control box in _boxes.Values)
         {
             if (box is ComboBox list)
@@ -158,7 +172,7 @@ internal sealed class GridFilterRow : Panel
             return;
         }
 
-        List<string> parts = [];
+        List<string> parts = _extra.Length > 0 ? [$"({_extra})"] : [];
         foreach (var (name, box) in _boxes)
         {
             string value = box.Text.Trim();

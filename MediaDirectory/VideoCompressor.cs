@@ -34,6 +34,12 @@ internal sealed record VideoInfo(
     public double Mbps => Seconds > 0 ? Size * 8 / Seconds / 1_000_000 : 0;
 
     public long EstimatedSaving => State == VideoState.Candidate ? Size - EstimatedSize : 0;
+
+    /// <summary>
+    /// Whether Compress would do something with it (compress or convert to MP4); the others ("already small", HDR,
+    /// unreadable, done) cannot be checked in the list.
+    /// </summary>
+    public bool CanProcess => State is VideoState.Candidate or VideoState.Convert;
 }
 
 /// <summary>
@@ -54,6 +60,13 @@ internal static class VideoCompressor
     public const double DefaultMbps = 6;
 
     private const string TempMarker = ".compressing";
+
+    /// <summary>
+    /// True for the compressor's own temporary output (<c>name.compressing.mp4</c>), being written or left behind:
+    /// it is never a video of the person's, so sorting and the duplicate check leave it alone.
+    /// </summary>
+    public static bool IsTemporary(string path) =>
+        System.IO.Path.GetFileNameWithoutExtension(path).EndsWith(TempMarker, StringComparison.OrdinalIgnoreCase);
     private const int AudioKbps = 128;
 
     /// <summary>Free space that must be left over besides what a copy is expected to take.</summary>
@@ -163,15 +176,17 @@ internal static class VideoCompressor
         return Directory.EnumerateFiles(root, "*", options).Where(f =>
             Extensions.Contains(System.IO.Path.GetExtension(f).ToLowerInvariant()) &&
             !f.Contains(originals, StringComparison.OrdinalIgnoreCase) &&
-            !System.IO.Path.GetFileNameWithoutExtension(f).EndsWith(TempMarker, StringComparison.OrdinalIgnoreCase));
+            !IsTemporary(f));
     }
 
     public static async Task<List<VideoInfo>> ScanAsync(
-        string root, bool includeSubfolders, double mbps1080, IProgress<string>? progress, CancellationToken token)
+        string root, bool includeSubfolders, double mbps1080, IProgress<string>? progress, CancellationToken token,
+        IProgress<(int Done, int Total)>? counts = null)
     {
         string[] files = FindVideos(root, includeSubfolders).ToArray();
         var results = new VideoInfo[files.Length];
         int done = 0;
+        counts?.Report((0, files.Length));
 
         await Parallel.ForEachAsync(
             Enumerable.Range(0, files.Length),
@@ -181,6 +196,7 @@ internal static class VideoCompressor
                 results[i] = await ProbeAsync(files[i], mbps1080, ct);
                 int count = Interlocked.Increment(ref done);
                 progress?.Report($"Reading {count} of {files.Length}: {System.IO.Path.GetFileName(files[i])}");
+                counts?.Report((count, files.Length));
             });
 
         return [.. results];
@@ -337,24 +353,36 @@ internal static class VideoCompressor
                 throw new IOException($"{OriginalsFolder} already holds an original with this name");
             }
 
-            // Recorded before anything moves: if the list cannot be written, the video is left alone.
-            File.AppendAllText(System.IO.Path.Combine(listRoot, CompressedListFileName),
-                $"{video.Size}\t{hash}\t{source}{Environment.NewLine}", Encoding.UTF8);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(backup)!);
             File.Move(source, backup); // never overwrites: an existing backup makes this fail
+
+            // Recorded once the original is set aside, never before: a crash in between leaves an original that is not
+            // recorded (a duplicate missed later), never a record whose original stayed in the folder (which would send
+            // that only copy to _duplicates). If the list cannot be written, the original goes back and nothing changed.
+            string list = System.IO.Path.Combine(listRoot, CompressedListFileName);
+            string record = $"{video.Size}\t{hash}\t{source}";
+            try
+            {
+                File.AppendAllText(list, record + Environment.NewLine, Encoding.UTF8);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                PutBack(backup, source, ex);
+                throw;
+            }
+
             try
             {
                 File.Move(tempPath, finalPath);
             }
             catch (Exception ex)
             {
-                try
+                PutBack(backup, source, ex); // when it cannot, the original is in the originals folder and its record stays true
+                if (!RecordRemover(list, record))
                 {
-                    File.Move(backup, source);
-                }
-                catch (Exception undo) when (undo is IOException or UnauthorizedAccessException)
-                {
-                    throw new IOException($"the original could not be put back and is now at {backup}", ex);
+                    throw new IOException(
+                        $"{RecordLeftMarker}: the line ending in {source} must be deleted from {list} by hand, or a later sort " +
+                        "may take a copy of this video for a duplicate", ex);
                 }
 
                 throw;
@@ -366,6 +394,68 @@ internal static class VideoCompressor
         {
             await DeleteTemporaryAsync(tempPath); // our own partial or rejected output
         }
+    }
+
+    /// <summary>Moves the original back from the originals folder, or says where it is when it cannot.</summary>
+    private static void PutBack(string backup, string source, Exception cause)
+    {
+        try
+        {
+            File.Move(backup, source);
+        }
+        catch (Exception undo) when (undo is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"the original could not be put back and is now at {backup}", cause);
+        }
+    }
+
+    /// <summary>
+    /// Takes <paramref name="record"/> (every copy of it) out of the compressed-originals list, after a compression that did
+    /// not happen; tried a few times while the list is locked. False when it is still there: the caller then says which
+    /// line to delete (the duplicate check never matches a file against the record of its own path, but a moved copy would).
+    /// </summary>
+    internal static bool ForgetCompressed(string list, string record)
+    {
+        for (int attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                RemoveRecord(list, record);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(200);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Starts the message of a compression whose original is back but whose record could not be taken out.</summary>
+    internal const string RecordLeftMarker = "not compressed, but its record could not be taken out";
+
+    /// <summary><see cref="ForgetCompressed"/>, swapped by tests to fail.</summary>
+    internal static Func<string, string, bool> RecordRemover { get; set; } = ForgetCompressed;
+
+    private static void RemoveRecord(string list, string record)
+    {
+        if (!File.Exists(list))
+        {
+            return;
+        }
+
+        // Every identical line goes, also one left by an earlier attempt that could not take it out. At worst that drops a
+        // true record of the same original, which only means a duplicate is missed later, never a false one.
+        List<string> lines = [.. File.ReadAllLines(list, Encoding.UTF8)];
+        if (lines.RemoveAll(l => l.TrimStart('\uFEFF') == record) == 0)
+        {
+            return;
+        }
+
+        string temporary = list + ".tmp";
+        File.WriteAllLines(temporary, lines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.Move(temporary, list, overwrite: true);
     }
 
     /// <summary>

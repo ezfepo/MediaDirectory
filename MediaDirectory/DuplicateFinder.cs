@@ -14,6 +14,9 @@ internal sealed class DuplicateFinder
         public string Path { get; set; } = path;
         public bool FromLibrary { get; } = fromLibrary;
         public string? Hash { get; set; }
+
+        /// <summary>For a compressed original: the path the original had when it was compressed.</summary>
+        public string? RecordedPath { get; init; }
     }
 
     private readonly Dictionary<long, List<Entry>> _bySize = [];
@@ -24,7 +27,8 @@ internal sealed class DuplicateFinder
 
     public int LibraryFileCount { get; private set; }
 
-    public static DuplicateFinder Create(string? libraryRoot, IEnumerable<string> batchFiles, HashCache cache)
+    public static DuplicateFinder Create(string? libraryRoot, IEnumerable<string> batchFiles, HashCache cache,
+        CancellationToken token = default)
     {
         var finder = new DuplicateFinder(cache);
 
@@ -45,6 +49,7 @@ internal sealed class DuplicateFinder
 
         foreach (FileInfo file in new DirectoryInfo(libraryRoot).EnumerateFiles("*", options))
         {
+            token.ThrowIfCancellationRequested();
             if (!MediaOrganizer.IsSupported(file.Name) ||
                 (file.Attributes & RecallOnDataAccess) != 0 || // cloud-only placeholder: hashing would download it
                 file.FullName.Contains(duplicatesSegment, StringComparison.OrdinalIgnoreCase) ||
@@ -75,7 +80,7 @@ internal sealed class DuplicateFinder
             string[] parts = line.Split('\t');
             if (parts.Length == 3 && long.TryParse(parts[0].TrimStart('\uFEFF'), out long size))
             {
-                Add(size, new Entry($"{parts[2]} (compressed)", fromLibrary: true) { Hash = parts[1] });
+                Add(size, new Entry($"{parts[2]} (compressed)", fromLibrary: true) { Hash = parts[1], RecordedPath = parts[2] });
             }
         }
     }
@@ -94,6 +99,14 @@ internal sealed class DuplicateFinder
             hash = HashCache.ComputeHash(filePath);
             foreach (Entry candidate in candidates)
             {
+                // A compression that failed may have left its record behind while the original stayed where it was:
+                // that file is not a copy of itself.
+                if (candidate.RecordedPath is { } recorded &&
+                    string.Equals(System.IO.Path.GetFullPath(recorded), System.IO.Path.GetFullPath(filePath), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 try
                 {
                     candidate.Hash ??= candidate.FromLibrary

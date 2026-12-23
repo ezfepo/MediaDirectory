@@ -15,14 +15,28 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        Application.Run(new frmMain());
+        // The window only opens on the person's own settings: without their library a sort would miss its duplicates.
+        AppSettings? settings = AppSettings.LoadOrGiveUp(
+            () => AppSettings.Load(AppSettings.DefaultPath, AppSettings.LegacyLibraryPath,
+                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
+            problem => MessageBox.Show(
+                $"{problem}{Environment.NewLine}{Environment.NewLine}Media Directory does not open without your settings, " +
+                "so that nothing is sorted or saved without your library.",
+                "Media Directory", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) == DialogResult.Retry);
+        if (settings is null)
+        {
+            return 0;
+        }
+
+        Application.Run(new frmMain(settings));
         return 0;
     }
 
     /// <summary>
     /// <c>MediaDirectory.exe --dir &lt;folder&gt; [--library &lt;folder&gt;] [--no-duplicates] [--no-review]
     /// [--no-classifier] [--group-by-month]</c>. Progress and the final summary go to
-    /// <c>&lt;folder&gt;\_mediadirectory-progress.txt</c>.
+    /// <c>&lt;folder&gt;\_mediadirectory-progress.txt</c>. Exit codes: 0 done, 1 error or stopped early, 2 bad arguments,
+    /// 3 another operation was running (nothing done).
     /// </summary>
     private static int RunHeadless(string[] args)
     {
@@ -32,9 +46,22 @@ internal static class Program
             return 2;
         }
 
-        if (args.Contains("--similar"))
+        // One operation at a time, also across the window and other headless runs.
+        bool similar = args.Contains("--similar");
+        var gate = new OperationGate(OperationGate.DefaultLockPath, OperationGate.DefaultLockProblem);
+        using IDisposable? turn = gate.TryStart(similar ? "A headless near-duplicate search" : "A headless sort", "a scheduled run");
+        if (turn is null)
         {
-            return RunSimilar(directory, args.Contains("--move-similar"), args.Contains("--similar-videos"));
+            // Added, not written over: the progress file may be the one of the run that is going on.
+            WriteProgress(Path.Combine(directory, "_mediadirectory-progress.txt"),
+                $"{Environment.NewLine}{DateTime.Now:yyyy-MM-dd HH:mm:ss} BUSY: {gate.BusyMessage} Nothing was done.{Environment.NewLine}", append: true);
+            return 3;
+        }
+
+        string lockNote = gate.LockProblem is null ? "" : $"Warning: {gate.LockProblem}";
+        if (similar)
+        {
+            return RunSimilar(directory, args.Contains("--move-similar"), args.Contains("--similar-videos"), lockNote);
         }
 
         var options = new OrganizeOptions(
@@ -50,7 +77,7 @@ internal static class Program
         try
         {
             OrganizeSummary s = MediaOrganizer.RunAsync(options, progress).GetAwaiter().GetResult();
-            File.WriteAllText(progressPath, string.Join(Environment.NewLine,
+            WriteProgress(progressPath, string.Join(Environment.NewLine,
                 $"Finished {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
                 $"Library files indexed: {s.LibraryFiles}",
                 $"Duplicates: {s.Duplicates}",
@@ -59,12 +86,15 @@ internal static class Program
                 $"Moved to date folders: {s.Dated}",
                 $"Left in place: {s.LeftInPlace}",
                 $"Errors: {s.Failed}",
-                s.ClassifierUnavailable ? "Classifier not available" : ""));
-            return 0;
+                s.ClassifierUnavailable ? "Classifier not available" : "",
+                s.CacheNotSaved is null ? "" : $"Hash cache not saved: {s.CacheNotSaved}",
+                s.LogFailed is null ? "" : $"Stopped: {s.LogFailed}",
+                lockNote));
+            return ExitCode(s);
         }
         catch (Exception ex)
         {
-            File.AppendAllText(progressPath, $"{Environment.NewLine}ERROR: {ex}");
+            WriteProgress(progressPath, $"{Environment.NewLine}ERROR: {ex}{Environment.NewLine}{lockNote}", append: true);
             return 1;
         }
     }
@@ -73,7 +103,7 @@ internal static class Program
     /// <c>MediaDirectory.exe --dir &lt;folder&gt; --similar [--move-similar] [--similar-videos]</c>: looks for lesser copies of the
     /// pictures under the folder; only moves them to <c>_similar</c> with <c>--move-similar</c> (otherwise a report is written).
     /// </summary>
-    private static int RunSimilar(string directory, bool move, bool videos)
+    private static int RunSimilar(string directory, bool move, bool videos, string lockNote)
     {
         string progressPath = Path.Combine(directory, "_mediadirectory-progress.txt");
         try
@@ -85,7 +115,7 @@ internal static class Program
             }
 
             VideoSimilarSummary? v = null;
-            if (videos && VideoCompressor.IsToolAvailable())
+            if (videos && NearDuplicateSearch.VideoToolAvailable())
             {
                 v = VideoSimilarity.RunAsync(new VideoSimilarOptions(directory, move), new FileProgress(progressPath)).GetAwaiter().GetResult();
                 if (!move && v.Matches.Count > 0)
@@ -112,15 +142,47 @@ internal static class Program
                 lines.Add("Videos skipped: ffmpeg was not found.");
             }
 
-            File.WriteAllLines(progressPath, lines);
+            lines.Add(lockNote);
+            WriteProgress(progressPath, string.Join(Environment.NewLine, lines));
             return 0;
         }
         catch (Exception ex)
         {
-            File.AppendAllText(progressPath, $"{Environment.NewLine}ERROR: {ex}");
+            WriteProgress(progressPath, $"{Environment.NewLine}ERROR: {ex}{Environment.NewLine}{lockNote}", append: true);
             return 1;
         }
     }
+
+    /// <summary>
+    /// Writes (or adds to) the progress file, trying for about 3 seconds while another run is writing it. The progress file
+    /// is only a report: when it still cannot be written, the run's result and exit code stand.
+    /// </summary>
+    internal static void WriteProgress(string path, string text, bool append = false)
+    {
+        for (int attempt = 1; attempt <= 30; attempt++)
+        {
+            try
+            {
+                if (append)
+                {
+                    File.AppendAllText(path, text);
+                }
+                else
+                {
+                    File.WriteAllText(path, text);
+                }
+
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(100);
+            }
+        }
+    }
+
+    /// <summary>0 when the sort ran through; 1 when it stopped early, so a scheduled task does not report success.</summary>
+    internal static int ExitCode(OrganizeSummary s) => s.LogFailed is null ? 0 : 1;
 
     private static string? ValueOf(string[] args, string name)
     {
@@ -144,7 +206,7 @@ internal static class Program
             {
                 File.WriteAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {value}");
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Progress is best-effort.
             }

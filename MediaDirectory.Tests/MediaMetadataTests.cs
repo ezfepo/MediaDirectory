@@ -111,4 +111,39 @@ public class MediaMetadataTests
         Assert.Equal((0, 0), (metadata.Width, metadata.Height));
         Assert.Null(metadata.DateTaken);
     }
+
+    [Fact]
+    public void Dimensions_come_from_the_exif_sub_ifd_when_the_file_has_no_other_size()
+    {
+        using var dir = new TempFolder();
+        using var ms = new MemoryStream();
+        using (var w = new BinaryWriter(ms, System.Text.Encoding.ASCII, leaveOpen: true))
+        {
+            // Little-endian TIFF: IFD0 points to an Exif IFD holding only ExifImageWidth/Height (as in some raw files).
+            w.Write("II"u8);
+            w.Write((ushort)42);
+            w.Write(8);
+            w.Write((ushort)1);
+            Entry(w, 0x8769, 4, 1, 26);
+            w.Write(0);
+            w.Write((ushort)2);
+            Entry(w, 0xA002, 4, 1, 640);
+            Entry(w, 0xA003, 4, 1, 480);
+            w.Write(0);
+        }
+
+        string path = dir.Write("scan.tif", ms.ToArray());
+
+        MediaMetadata metadata = MediaMetadata.Read(path);
+
+        Assert.Equal((640, 480), (metadata.Width, metadata.Height));
+    }
+
+    private static void Entry(BinaryWriter w, ushort tag, ushort type, int count, int value)
+    {
+        w.Write(tag);
+        w.Write(type);
+        w.Write(count);
+        w.Write(value);
+    }
 }

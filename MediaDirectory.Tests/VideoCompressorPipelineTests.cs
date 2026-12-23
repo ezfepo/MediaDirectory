@@ -25,6 +25,9 @@ public sealed class FakeFfmpeg : IDisposable
     /// <summary>Number of times ffmpeg ran, and the arguments of each run.</summary>
     public List<List<string>> Runs { get; } = [];
 
+    /// <summary>Runs after each fake encode, with the path ffmpeg wrote.</summary>
+    public Action<string>? AfterEncode { get; set; }
+
     /// <summary>When set, runs before this number (1-based) throw an <see cref="InvalidDataException"/>.</summary>
     public int FailRunsBefore { get; set; }
 
@@ -56,6 +59,7 @@ public sealed class FakeFfmpeg : IDisposable
 
             progress?.Report(0.5);
             File.WriteAllBytes(arguments[^1], new byte[OutputBytes]);
+            AfterEncode?.Invoke(arguments[^1]);
             return Task.CompletedTask;
         };
     }
@@ -87,6 +91,7 @@ public sealed class FakeFfmpeg : IDisposable
     {
         VideoCompressor.ProbeOutput = _probe;
         VideoCompressor.EncoderRun = _encoder;
+        VideoCompressor.RecordRemover = VideoCompressor.ForgetCompressed;
     }
 }
 
@@ -426,6 +431,130 @@ public class VideoCompressorCompressTests
         Assert.Equal(9000, size);
         Assert.Equal("copy", fake.Runs.Single()[fake.Runs.Single().IndexOf("-c:v") + 1]);
         Assert.True(File.Exists(BackupOf(dir, "clip.mov")));
+    }
+
+    [Fact]
+    public async Task When_the_new_copy_cannot_take_its_place_the_original_is_put_back()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg();
+        string source = WriteOriginal(dir, "old/clip.avi");
+        // Another program saves a clip.mp4 while ffmpeg works: the new copy cannot be moved there.
+        fake.AfterEncode = _ => File.WriteAllText(dir.Combine("old", "clip.mp4"), "someone else's file");
+
+        await Assert.ThrowsAsync<IOException>(() => Compress(Info(source, 5000), dir));
+
+        Assert.Equal(5000, new FileInfo(source).Length);
+        Assert.Equal(OldTime, File.GetLastWriteTimeUtc(source));
+        Assert.False(File.Exists(BackupOf(dir, "old/clip.avi")));
+        Assert.Equal("someone else's file", File.ReadAllText(dir.Combine("old", "clip.mp4")));
+        Assert.False(File.Exists(dir.Combine("old", "clip.compressing.mp4")));
+        Assert.Empty(File.ReadAllLines(dir.Combine(VideoCompressor.CompressedListFileName))); // not compressed, so not recorded
+    }
+
+    [Fact]
+    public async Task A_record_that_cannot_be_taken_out_is_reported_with_the_line_to_delete()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg();
+        string source = WriteOriginal(dir, "old/clip.avi");
+        fake.AfterEncode = _ => File.WriteAllText(dir.Combine("old", "clip.mp4"), "someone else's file");
+        VideoCompressor.RecordRemover = (_, _) => false; // the list stays open in Excel
+
+        IOException error = await Assert.ThrowsAsync<IOException>(() => Compress(Info(source, 5000), dir));
+
+        Assert.True(File.Exists(source)); // the original is back all the same
+        Assert.Contains($"the line ending in {source} must be deleted from", error.Message);
+        Assert.Equal(CompressionRun.RecordLeftReason, CompressionRun.Explain(error));
+        Assert.Single(File.ReadAllLines(dir.Combine(VideoCompressor.CompressedListFileName)));
+    }
+
+    [Fact]
+    public async Task When_the_original_cannot_be_moved_aside_it_stays_and_is_not_recorded()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg { OutputBytes = 700 };
+        string source = WriteOriginal(dir, "clip.mp4");
+        FileStream? player = null;
+        // A player opens the video while ffmpeg works: it can still be read and hashed, but not moved.
+        fake.AfterEncode = _ => player ??= new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() => Compress(Info(source, 5000), dir));
+        }
+        finally
+        {
+            player?.Dispose();
+        }
+
+        Assert.Equal(5000, new FileInfo(source).Length);
+        Assert.False(File.Exists(BackupOf(dir, "clip.mp4")));
+        Assert.False(File.Exists(dir.Combine(VideoCompressor.CompressedListFileName))); // never recorded
+    }
+
+    [Fact]
+    public async Task When_the_record_cannot_be_written_the_original_goes_back_and_nothing_changed()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg { OutputBytes = 700 };
+        string source = WriteOriginal(dir, "clip.mp4");
+        string list = dir.Write(VideoCompressor.CompressedListFileName, "");
+        FileStream? excel = null;
+        fake.AfterEncode = _ => excel ??= new FileStream(list, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() => Compress(Info(source, 5000), dir));
+        }
+        finally
+        {
+            excel?.Dispose();
+        }
+
+        Assert.Equal(5000, new FileInfo(source).Length);
+        Assert.Equal(OldTime, File.GetLastWriteTimeUtc(source));
+        Assert.False(File.Exists(BackupOf(dir, "clip.mp4")));
+        Assert.Equal(0, new FileInfo(list).Length);
+    }
+
+    [Fact]
+    public void ForgetCompressed_takes_out_every_copy_of_the_record_and_nothing_else()
+    {
+        using var dir = new TempFolder();
+        // The first line was left by an earlier attempt that could not take it out.
+        string list = dir.Write(VideoCompressor.CompressedListFileName, "\uFEFF5000\tabc\tC:\\a.mp4\r\n7\tdef\tC:\\b.mp4\r\n5000\tabc\tC:\\a.mp4\r\n");
+
+        Assert.True(VideoCompressor.ForgetCompressed(list, "5000\tabc\tC:\\a.mp4"));
+        Assert.True(VideoCompressor.ForgetCompressed(dir.Combine("missing.tsv"), "x")); // nothing to do, no error
+
+        Assert.Equal(["7\tdef\tC:\\b.mp4"], File.ReadAllLines(list).Select(l => l.TrimStart('\uFEFF')));
+    }
+
+    [Fact]
+    public void ForgetCompressed_leaves_a_list_without_the_record_untouched()
+    {
+        using var dir = new TempFolder();
+        string list = dir.Write(VideoCompressor.CompressedListFileName, "7\tdef\tC:\\b.mp4\r\n");
+        DateTime written = File.GetLastWriteTimeUtc(list);
+
+        Assert.True(VideoCompressor.ForgetCompressed(list, "5000\tabc\tC:\\a.mp4"));
+
+        Assert.Equal("7\tdef\tC:\\b.mp4\r\n", File.ReadAllText(list));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(list));
+        Assert.False(File.Exists(list + ".tmp"));
+    }
+
+    [Fact]
+    public void ForgetCompressed_gives_up_and_says_so_while_the_list_stays_locked()
+    {
+        using var dir = new TempFolder();
+        string list = dir.Write(VideoCompressor.CompressedListFileName, "5000\tabc\tC:\\a.mp4\r\n");
+
+        using (new FileStream(list, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) // open in Excel
+        {
+            Assert.False(VideoCompressor.ForgetCompressed(list, "5000\tabc\tC:\\a.mp4"));
+        }
+
+        Assert.Single(File.ReadAllLines(list));
     }
 
     [Fact]
