@@ -226,7 +226,7 @@ internal sealed class SortView : UserControl, IShortcutPage
             "The library is the folder with all your photos and videos already sorted, such as D:\\Pictures. New files are " +
             "compared with it to find exact duplicates.", Theme.Small));
         Button choose = Theme.PrimaryButton("Choose library folder...");
-        choose.Anchor = AnchorStyles.Left;
+        choose.Dock = DockStyle.Left; // its own width, not the card's
         choose.Margin = new Padding(0, 8, 0, 0);
         choose.Click += (_, _) =>
         {

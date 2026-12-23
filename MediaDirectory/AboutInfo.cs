@@ -18,7 +18,10 @@ internal static class AboutInfo
     public static DateTime Built =>
         File.Exists(Environment.ProcessPath) ? File.GetLastWriteTime(Environment.ProcessPath!) : DateTime.Today;
 
-    /// <summary>"7.1-full_build-www.gyan.dev" from the first line of <c>ffmpeg -version</c>; null when it is not there.</summary>
+    /// <summary>
+    /// "7.1" from the first line of <c>ffmpeg -version</c> ("ffmpeg version 7.1-essentials_build-www.gyan.dev ..."): a
+    /// release number without its build name; a nightly build ("N-118000-g1234") as it is. Null when it is not there.
+    /// </summary>
     public static string? FfmpegVersion(string output)
     {
         string first = output.Split('\n', 2)[0].Trim();
@@ -30,7 +33,9 @@ internal static class AboutInfo
 
         string rest = first[Marker.Length..];
         int end = rest.IndexOf(' ', StringComparison.Ordinal);
-        return end > 0 ? rest[..end] : rest;
+        string version = end > 0 ? rest[..end] : rest;
+        int build = version.IndexOf('-', StringComparison.Ordinal);
+        return build > 0 && char.IsAsciiDigit(version[0]) ? version[..build] : version;
     }
 
     /// <summary>Runs <c>ffmpeg -version</c> and returns its version, or null when ffmpeg cannot be started.</summary>

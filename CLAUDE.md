@@ -43,7 +43,11 @@ earliest). It does not recurse into subdirectories.
   `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why
   and where Back would put it; Back to day folder, Keep here, Move to Recycle Bin, Open in Explorer, all equal buttons),
   `ActivityView` (Activity log: one line per run, newest first, its files beside it, Find a file across every log; reads only),
-  `ThumbnailLoader` (background thumbnails, reusable) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
+  `ThumbnailLoader` (background thumbnails, reusable), `SettingsView` (with an About card: `AboutInfo`), `Taskbar` (the window's
+  taskbar progress and flash, fed by `OperationGate`'s Started/ProgressChanged/Ended events, which the pages feed with `Report`
+  and `ReportFailure`), `NavButton` (a count badge, used for the files waiting for review, and a dot where an operation ended
+  out of sight) and `IShortcutPage` (Ctrl+F, F5, Esc per page; Ctrl+1..6 switch pages). A Windows contrast theme overrides
+  Appearance: `Palette.HighContrast` builds the palette from the system colours, shading repeated ones apart (`Palette.Unique`). Sizes are written at 96 DPI and scaled by the main window
   (`AutoScaleMode.Dpi`), so pages are created in its constructor; auto-sized buttons must use `GrowAndShrink`.
 - `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
   (library, recent folders, sort options, near-duplicate and video defaults, window size). Loading never throws:
@@ -125,6 +129,10 @@ earliest). It does not recurse into subdirectories.
   for good" warning owned by the window; seams `RecycleBinAvailable` and `SendToRecycleBin`. Each action lists the files again
   first (a file gone since is left alone). Every action is logged to `_review-log.csv` in the folder looked at: opened before the
   first file (unwritable: nothing happens), a row that fails moves its file back; nothing is ever overwritten.
+- `LibraryIndex.cs` — one walk of a folder tree finds the side folders and the logs for Review folders, Activity log and the
+  menu's waiting count; remembered in memory and in `%LocalAppData%\MediaDirectory\folder-index.json` (tests point it to their
+  own folder), so pages show what was found last time at once and walk again in the background. Only paths are kept; pages
+  always read the folders and logs themselves. Review actions read again only the folders of the checked files.
 - `ActivityLog.cs` — the Activity log page without its window: finds the logs under a folder (`_mediadirectory-log.csv`,
   `_similar-log.csv`, `_mediadirectory-compression.csv` and its " (2)" spare, `_review-log.csv`; `_` folders, junctions and
   links not entered), reads them by column position (older sort logs have Spanish headers and side folder names), skips rows

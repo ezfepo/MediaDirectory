@@ -11,7 +11,7 @@ public class AboutInfoTests
     public void The_app_version_comes_from_the_project() => Assert.Equal("1.0.0", AboutInfo.Version);
 
     [Theory]
-    [InlineData("ffmpeg version 7.1-full_build-www.gyan.dev Copyright (c) 2000-2024 the FFmpeg developers\r\nbuilt with gcc", "7.1-full_build-www.gyan.dev")]
+    [InlineData("ffmpeg version 7.1-essentials_build-www.gyan.dev Copyright (c) 2000-2024 the FFmpeg developers\r\nbuilt with gcc", "7.1")]
     [InlineData("ffmpeg version N-118000-g1234\n", "N-118000-g1234")]
     [InlineData("ffmpeg version 6.0", "6.0")]
     [InlineData("'ffmpeg' is not recognized", null)]
