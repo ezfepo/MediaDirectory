@@ -98,12 +98,16 @@ internal static class FileMenu
     }
 
     /// <summary>The menu on a grid of files, plus a double-click that does the first item; <paramref name="addItems"/> adds the page's own.</summary>
-    public static void Attach(DataGridView grid, Func<int, string?> pathOfRow, Action<ContextMenuStrip>? addItems = null)
+    public static void Attach(DataGridView grid, Func<int, string?> pathOfRow, Action<ContextMenuStrip>? addItems = null) =>
+        Attach(grid, (row, _) => pathOfRow(row), addItems);
+
+    /// <summary>The same, where the file depends on the cell (a row showing a file and the one it is a copy of).</summary>
+    public static void Attach(DataGridView grid, Func<int, int, string?> pathOfCell, Action<ContextMenuStrip>? addItems = null)
     {
         var menu = new ContextMenuStrip();
         grid.CellMouseDown += (_, e) =>
         {
-            if (e.Button != MouseButtons.Right || e.RowIndex < 0 || pathOfRow(e.RowIndex) is not { } path)
+            if (e.Button != MouseButtons.Right || e.RowIndex < 0 || pathOfCell(e.RowIndex, e.ColumnIndex) is not { } path)
             {
                 return;
             }
@@ -120,7 +124,7 @@ internal static class FileMenu
         };
         grid.CellDoubleClick += (_, e) =>
         {
-            if (e.RowIndex >= 0 && pathOfRow(e.RowIndex) is { } path)
+            if (e.RowIndex >= 0 && pathOfCell(e.RowIndex, e.ColumnIndex) is { } path)
             {
                 Open(path);
             }

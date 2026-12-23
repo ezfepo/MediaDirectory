@@ -74,6 +74,55 @@ internal sealed record Palette(
         Good: Color.FromArgb(0x6C, 0xCB, 0x5F),
         Warning: Color.FromArgb(0xFF, 0xC8, 0x3D));
 
+    /// <summary>
+    /// The colours of a Windows contrast theme (Settings › Accessibility › Contrast themes), from its system colours:
+    /// <paramref name="system"/> gives them (Window, WindowText, Highlight, HighlightText, GrayText, HotTrack). Roles that
+    /// share a colour there are told apart by a shade nobody sees, so the window can still be recoloured by role.
+    /// </summary>
+    public static Palette HighContrast(Func<KnownColor, Color> system)
+    {
+        Color window = Plain(system(KnownColor.Window));
+        Color text = Plain(system(KnownColor.WindowText));
+        Color highlight = Plain(system(KnownColor.Highlight));
+        Color gray = Plain(system(KnownColor.GrayText));
+        Color link = Plain(system(KnownColor.HotTrack));
+
+        // Backgrounds and texts, each in the order of Backgrounds and Texts below, made unique within their kind.
+        Color[] back = Unique([highlight, gray, window, window, window, window, window, text, gray, window]);
+        Color[] fore = Unique([text, text, link, link, text, text]);
+        return new(
+            Accent: back[0], AccentHover: back[0], OnAccent: Plain(system(KnownColor.HighlightText)), Disabled: back[1],
+            NavBackground: back[2], NavSelected: back[3], NavHover: back[4], Content: back[5], Card: back[6],
+            Border: back[7], Separator: back[8], ChipBackground: back[9],
+            Text: fore[0], Muted: fore[1], Link: fore[2], VisitedLink: fore[3], Good: fore[4], Warning: fore[5]);
+
+        static Color Plain(Color c) => Color.FromArgb(c.ToArgb()); // a value, not a named system colour
+    }
+
+    /// <summary>The same colours, each one that repeats an earlier one moved a step toward grey until it is unique.</summary>
+    internal static Color[] Unique(Color[] colors)
+    {
+        HashSet<int> used = [];
+        var result = new Color[colors.Length];
+        for (int i = 0; i < colors.Length; i++)
+        {
+            Color c = colors[i];
+            for (int step = 1; !used.Add(c.ToArgb()); step++)
+            {
+                c = Toward(colors[i], step);
+            }
+
+            result[i] = c;
+        }
+
+        return result;
+
+        // A few steps from the original, toward the middle, so the colour looks the same.
+        static Color Toward(Color c, int step) => Color.FromArgb(c.A, Move(c.R, step), Move(c.G, step), Move(c.B, step));
+
+        static int Move(int v, int step) => v >= 128 ? v - step : v + step;
+    }
+
     /// <summary>The colours a control's background can have, by role.</summary>
     public IReadOnlyList<Color> Backgrounds =>
         [Accent, Disabled, NavBackground, NavSelected, NavHover, Content, Card, Border, Separator, ChipBackground];
@@ -186,8 +235,23 @@ internal static class Theme
     /// </summary>
     public static void Start(Appearance appearance)
     {
-        Current = ShouldBeDark(appearance, WindowsAppsUseLight()) ? Palette.Dark : Palette.Light;
+        Current = Pick(appearance);
         Application.SetColorMode(IsDark ? SystemColorMode.Dark : SystemColorMode.Classic);
+    }
+
+    /// <summary>Whether Windows has a contrast theme on: then its colours are used, whatever Appearance says.</summary>
+    public static bool HighContrast => SystemInformation.HighContrast;
+
+    /// <summary>The palette for the person's choice; a Windows contrast theme comes first (accessibility).</summary>
+    private static Palette Pick(Appearance appearance)
+    {
+        if (HighContrast)
+        {
+            Application.SetColorMode(SystemColorMode.Classic); // so the system colours are the contrast theme's own
+            return Palette.HighContrast(Color.FromKnownColor);
+        }
+
+        return ShouldBeDark(appearance, WindowsAppsUseLight()) ? Palette.Dark : Palette.Light;
     }
 
     /// <summary>
@@ -196,7 +260,7 @@ internal static class Theme
     /// </summary>
     public static bool Switch(Form window, Appearance appearance)
     {
-        Palette next = ShouldBeDark(appearance, WindowsAppsUseLight()) ? Palette.Dark : Palette.Light;
+        Palette next = Pick(appearance);
         if (next == Current)
         {
             return false;

@@ -5,12 +5,13 @@ namespace MediaDirectory;
 /// folder, with why and where "Back to day folder" would put it. Checked files go back, stay where they are as reviewed,
 /// or go to the Recycle Bin, where there is one. Nothing is deleted for good.
 /// </summary>
-internal sealed class ReviewView : UserControl
+internal sealed class ReviewView : UserControl, IShortcutPage
 {
     private const string Product = "Media Directory";
     private const int ThumbLogical = 88;
     private const string CheckColumn = "Check";
     private const string ThumbColumn = "Thumb";
+    private const string KeptColumn = "Kept";
 
     private readonly AppSettings _settings;
     private readonly Action _save;
@@ -31,6 +32,11 @@ internal sealed class ReviewView : UserControl
     private readonly Dictionary<string, LinkLabel> _filterLinks = [];
     private readonly LinkLabel _checkAll = Link("Check all");
     private readonly LinkLabel _uncheckAll = Link("Uncheck all");
+    private readonly LinkLabel _goSort = new() { Text = "Go to Sort new files", AutoSize = true, Visible = false, Margin = new Padding(2, 4, 0, 0) };
+
+    /// <summary>Raised to open another section ("sort"), from the empty page's link.</summary>
+    public event EventHandler<string>? GoTo;
+
     private readonly Label _note = new() { AutoSize = true, Dock = DockStyle.Fill, Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(2, 4, 0, 0) };
     private readonly Card _listCard = new() { AutoSize = false, Dock = DockStyle.Fill, Padding = new Padding(4) };
     private readonly DataGridView _grid = new()
@@ -96,7 +102,17 @@ internal sealed class ReviewView : UserControl
         root.Controls.Add(_filters);
 
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = CheckColumn, HeaderText = "", Width = 36, Resizable = DataGridViewTriState.False });
-        _grid.Columns.Add(new DataGridViewImageColumn { Name = ThumbColumn, HeaderText = "", ImageLayout = DataGridViewImageCellLayout.Zoom, ReadOnly = true, Resizable = DataGridViewTriState.False });
+        _grid.Columns.Add(new DataGridViewImageColumn { Name = ThumbColumn, HeaderText = "This file", ImageLayout = DataGridViewImageCellLayout.Zoom, ReadOnly = true, Resizable = DataGridViewTriState.False });
+        // The file it is a copy of (_similar, _duplicates), when it is still there, to decide without opening either.
+        _grid.Columns.Add(new DataGridViewImageColumn
+        {
+            Name = KeptColumn,
+            HeaderText = "Copy of",
+            ImageLayout = DataGridViewImageCellLayout.Zoom,
+            ReadOnly = true,
+            Resizable = DataGridViewTriState.False,
+            DefaultCellStyle = new DataGridViewCellStyle { NullValue = null }, // empty, not the "missing image" cross
+        });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "File", HeaderText = "File", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 32 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Folder", HeaderText = "Folder", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Why", HeaderText = "Why", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 });
@@ -114,7 +130,9 @@ internal sealed class ReviewView : UserControl
             }
         };
         _grid.CellValueChanged += (_, _) => UpdateChecked();
-        FileMenu.Attach(_grid, row => (_grid.Rows[row].Tag as ReviewRow)?.Item.Path);
+        FileMenu.Attach(_grid, (row, column) => _grid.Rows[row].Tag is not ReviewRow r ? null
+            : column >= 0 && _grid.Columns[column].Name == KeptColumn ? r.Kept // the original's own menu
+            : r.Item.Path);
 
         var gridHeader = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(8, 4, 0, 4) };
         gridHeader.Controls.AddRange([_checkAll, _uncheckAll]);
@@ -127,6 +145,8 @@ internal sealed class ReviewView : UserControl
         _listCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.Controls.Add(_listCard);
         root.Controls.Add(_note);
+        root.Controls.Add(_goSort);
+        _goSort.LinkClicked += (_, _) => GoTo?.Invoke(this, "sort");
 
         root.Controls.Add(Theme.Line(Theme.Border));
         Button[] buttons = [_explorer, _recycle, _keep, _back];
@@ -185,6 +205,16 @@ internal sealed class ReviewView : UserControl
 
     /// <summary>True while files are being moved; the main window does not close then.</summary>
     public bool IsBusy => _busy;
+
+    public void FocusFind() => _folder.Focus();
+
+    public bool ReadAgain()
+    {
+        _ = LookAsync();
+        return true;
+    }
+
+    public bool CancelRunning() => false;
 
     /// <summary>The button Enter presses: only "Look again", which reads; moving needs a click.</summary>
     public Button? RunButton => _busy ? null : _look;
@@ -247,8 +277,25 @@ internal sealed class ReviewView : UserControl
         try
         {
             bool byMonth = _settings.GroupByMonth;
-            _rows = await Task.Run(() => ReviewFolders.Find(folder).Select(i => new ReviewRow(i, Describe(i, byMonth))).ToList());
+            List<ReviewRow> Read(IEnumerable<string> sides) =>
+                [.. ReviewFolders.FindIn(sides).Select(i => new ReviewRow(i, Describe(i, byMonth), i.Kept is { } k && File.Exists(k) ? k : null))];
+
             _root = folder;
+            FolderIndex? known = LibraryIndex.Known(folder);
+            if (known is not null)
+            {
+                // The folders found last time, read at once; then a walk for folders added since.
+                _rows = await Task.Run(() => Read(known.SideFolders));
+                ShowRows();
+                _status.Text = "Looking for new folders set aside...";
+            }
+
+            FolderIndex fresh = await Task.Run(() => LibraryIndex.Refresh(folder));
+            if (known is null || !fresh.SideFolders.SequenceEqual(known.SideFolders, StringComparer.OrdinalIgnoreCase))
+            {
+                _rows = await Task.Run(() => Read(fresh.SideFolders));
+            }
+
             _loaded = true;
             _settings.ReviewFolder = string.Equals(folder, _settings.LibraryPath, StringComparison.OrdinalIgnoreCase) ? "" : folder;
             _save();
@@ -286,6 +333,8 @@ internal sealed class ReviewView : UserControl
         _thumbnails.Clear();
         int thumb = LogicalToDeviceUnits(ThumbLogical);
         _grid.Columns[ThumbColumn]!.Width = thumb + 8;
+        _grid.Columns[KeptColumn]!.Width = thumb + 8;
+        _grid.Columns[KeptColumn]!.Visible = _rows.Any(r => r.Kept is not null);
         _grid.RowTemplate.Height = thumb + 8;
 
         _filters.Controls.Clear();
@@ -320,6 +369,7 @@ internal sealed class ReviewView : UserControl
             link.LinkVisited = k == (key ?? "");
         }
 
+        HashSet<string> wasChecked = [.. CheckedItems().Select(i => i.Path)]; // kept when the list is read again
         IEnumerable<ReviewRow> shown = key switch
         {
             null => _rows.Where(r => !r.Item.Reviewed),
@@ -330,7 +380,7 @@ internal sealed class ReviewView : UserControl
         foreach (ReviewRow row in shown)
         {
             DataGridViewRow line = _grid.Rows[_grid.Rows.Add()];
-            line.Cells[CheckColumn].Value = false;
+            line.Cells[CheckColumn].Value = wasChecked.Contains(row.Item.Path);
             line.Cells["File"].Value = row.Item.Name;
             line.Cells["File"].ToolTipText = row.Item.Path;
             line.Cells["Folder"].Value = Relative(Path.GetDirectoryName(row.Item.Path)!);
@@ -354,11 +404,22 @@ internal sealed class ReviewView : UserControl
 
     private void OnCellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
     {
-        if (e.RowIndex >= 0 && _thumbnails is not null && _grid.Columns[e.ColumnIndex].Name == ThumbColumn &&
-            _grid.Rows[e.RowIndex].Tag is ReviewRow row)
+        if (e.RowIndex < 0 || _thumbnails is null || _grid.Rows[e.RowIndex].Tag is not ReviewRow row)
         {
-            e.Value = _thumbnails.Get(row.Item.Path, row.Item.IsVideo); // only for rows shown, so a long list opens at once
-            e.FormattingApplied = true;
+            return;
+        }
+
+        // Asked for only for rows shown, so a long list opens at once.
+        switch (_grid.Columns[e.ColumnIndex].Name)
+        {
+            case ThumbColumn:
+                e.Value = _thumbnails.Get(row.Item.Path, row.Item.IsVideo);
+                e.FormattingApplied = true;
+                break;
+            case KeptColumn:
+                e.Value = row.Kept is { } kept ? _thumbnails.Get(kept, VideoCompressor.IsVideo(kept)) : null;
+                e.FormattingApplied = true;
+                break;
         }
     }
 
@@ -392,6 +453,14 @@ internal sealed class ReviewView : UserControl
         _recycle.Enabled = any && noBin is null;
         _note.ForeColor = noBin is null ? Theme.Muted : Theme.Warning;
         _note.Text = noBin ?? _result;
+
+        bool empty = !_busy && _root.Length > 0 && _rows.Count == 0;
+        _goSort.Visible = empty;
+        if (empty && noBin is null && _result.Length == 0)
+        {
+            _note.Text = "Nothing set aside here. Sort new files sends doubtful files, memes and exact copies to these folders; " +
+                "Near duplicates sends lesser copies.";
+        }
 
         if (!_busy && _root.Length > 0)
         {
@@ -461,6 +530,7 @@ internal sealed class ReviewView : UserControl
         catch (Exception ex)
         {
             // Whatever went wrong, what was done is in the log; the list below shows where the files are now.
+            _gate.ReportFailure();
             _result = $"Stopped by an error: {ex.Message} What was done is in {ReviewFolders.LogFileName}.";
         }
         finally
@@ -481,5 +551,6 @@ internal sealed class ReviewView : UserControl
     }
 
     /// <summary>A file and where Back would put it ("not known" when it cannot be told).</summary>
-    private sealed record ReviewRow(ReviewItem Item, string Target);
+    /// <summary>A file, where Back would put it ("not known" when it cannot be told) and the original it copies, if there.</summary>
+    private sealed record ReviewRow(ReviewItem Item, string Target, string? Kept);
 }

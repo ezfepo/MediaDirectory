@@ -76,6 +76,33 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
     /// </summary>
     public event EventHandler<string>? LockUnavailable;
 
+    /// <summary>Raised when an operation takes its turn, with the page it runs in (for the taskbar and the side menu).</summary>
+    public event EventHandler<string>? Started;
+
+    /// <summary>Raised with how far the running operation is (0 to 1), as its page reports it.</summary>
+    public event EventHandler<double>? ProgressChanged;
+
+    /// <summary>Raised when an operation's turn ends: its page, and whether it stopped on an error.</summary>
+    public event EventHandler<(string Page, bool Failed)>? Ended;
+
+    /// <summary>Tells how far the running operation is, from 0 to 1 (values outside are pulled in).</summary>
+    public void Report(double fraction)
+    {
+        if (Running is not null && !double.IsNaN(fraction))
+        {
+            ProgressChanged?.Invoke(this, Math.Clamp(fraction, 0, 1));
+        }
+    }
+
+    /// <summary>Marks the running operation as stopped by an error; <see cref="Ended"/> says so.</summary>
+    public void ReportFailure()
+    {
+        lock (_lock)
+        {
+            _running?.Fail();
+        }
+    }
+
     /// <summary>What is running in this window ("A sort"), or null.</summary>
     public string? Running
     {
@@ -139,6 +166,8 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
             }
         }
 
+        turn.Announced = true;
+        Started?.Invoke(this, page);
         return turn;
     }
 
@@ -211,12 +240,19 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
 
     private void End(Turn turn)
     {
+        bool ended = false;
         lock (_lock)
         {
             if (_running == turn)
             {
                 _running = null;
+                ended = true;
             }
+        }
+
+        if (ended && turn.Announced)
+        {
+            Ended?.Invoke(this, (turn.Page, turn.Failed)); // only for a turn whose start was told
         }
     }
 
@@ -226,6 +262,11 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
 
         public string Activity { get; } = activity;
         public string Page { get; } = page;
+        public bool Failed { get; private set; }
+
+        public bool Announced { get; set; }
+
+        public void Fail() => Failed = true;
 
         public void Dispose()
         {

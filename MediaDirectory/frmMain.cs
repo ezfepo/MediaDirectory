@@ -35,6 +35,9 @@ internal sealed class frmMain : Form
     private readonly ReviewView _review;
     private readonly ActivityView _activity;
     private readonly SettingsView _settingsView;
+    private readonly Taskbar _taskbar;
+    private NavButton? _runningButton;
+    private readonly OperationGate _gate;
     private string _current = "";
 
     /// <summary>Opens on settings that were read (<see cref="AppSettings.LoadOrGiveUp"/>), never on unsaved defaults.</summary>
@@ -55,12 +58,43 @@ internal sealed class frmMain : Form
         KeyPreview = true;
 
         var gate = new OperationGate(OperationGate.DefaultLockPath, OperationGate.DefaultLockProblem); // one operation at a time, here and in any other window
+        _gate = gate;
         // Shown before the operation does anything (and before its own questions), while it holds its turn.
         gate.LockUnavailable += (_, problem) => MessageBox.Show(this, problem, "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        // The taskbar button shows how far an operation is, and the side menu where one ended out of sight.
+        _taskbar = new Taskbar(this);
+        gate.Started += (_, page) =>
+        {
+            _taskbar.Started();
+            _runningButton = _sections.FirstOrDefault(s => s.Button.Text == page).Button;
+            _runningButton?.Running = "…"; // the side menu shows where something runs, from any section
+        };
+        gate.ProgressChanged += (_, fraction) =>
+        {
+            _taskbar.Progress(fraction);
+            _runningButton?.Running = Wording.Percent(fraction);
+        };
+        gate.Ended += (_, ended) =>
+        {
+            _taskbar.Ended(ended.Failed);
+            _runningButton?.Running = null;
+            _runningButton = null;
+            if (_sections.FirstOrDefault(s => s.Button.Text == ended.Page) is { Button: { } button } section && section.Key != _current)
+            {
+                button.Dot = true;
+            }
+
+            if (ended.Page is "Sort new files" or "Near duplicates" or "Review folders")
+            {
+                _ = CountWaitingAsync(walk: true); // those change what waits for review
+            }
+        };
         _sort = new SortView(settings, Save, gate);
         _near = new NearDuplicatesView(settings, Save, gate);
         _compress = new CompressView(settings, Save, gate);
         _review = new ReviewView(settings, Save, gate);
+        _review.GoTo += (_, key) => ShowSection(key);
+        _sort.LibraryChosen += (_, _) => SettingsChanged();
         _activity = new ActivityView(settings, Save);
         _settingsView = new SettingsView(settings, Save);
         _settingsView.Changed += (_, _) => SettingsChanged();
@@ -103,6 +137,7 @@ internal sealed class frmMain : Form
         Controls.Add(nav);
         ResumeLayout(false);
         Theme.Recolor(this, Theme.Current); // links, lists and text boxes in the colours of the look
+        ShowShortcuts(this);
 
         ShowLibrary();
         ShowSection(_sections.Any(s => s.Key == settings.LastSection) ? settings.LastSection! : SortKey);
@@ -124,6 +159,58 @@ internal sealed class frmMain : Form
         }
     }
 
+    protected override async void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        await CountWaitingAsync(walk: true);
+    }
+
+    /// <summary>
+    /// Shows on Review folders how many files in the library wait for review: at once from the folders found last time,
+    /// then, with <paramref name="walk"/>, after looking for folders added since. Only reads.
+    /// </summary>
+    private async Task CountWaitingAsync(bool walk)
+    {
+        NavButton review = _sections.First(s => s.Key == ReviewKey).Button;
+        string library = _settings.LibraryPath;
+        if (library.Length == 0 || !Directory.Exists(library))
+        {
+            review.Badge = null;
+            return;
+        }
+
+        try
+        {
+            if (LibraryIndex.Known(library) is { } known)
+            {
+                review.Badge = Waiting(await Task.Run(() => ReviewFolders.CountWaiting(known.SideFolders)));
+            }
+
+            if (walk)
+            {
+                FolderIndex fresh = await Task.Run(() => LibraryIndex.Refresh(library));
+                review.Badge = Waiting(await Task.Run(() => ReviewFolders.CountWaiting(fresh.SideFolders)));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // only a hint: left as it was
+        }
+
+        static string? Waiting(int count) => count switch
+        {
+            0 => null,
+            > 999 => "999+",
+            _ => count.ToString(System.Globalization.CultureInfo.CurrentCulture),
+        };
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        _taskbar.Seen(_gate.Running is not null);
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -132,9 +219,14 @@ internal sealed class frmMain : Form
 
     private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
     {
-        if (e.Category == UserPreferenceCategory.General && _settings.Appearance == Appearance.System && IsHandleCreated)
+        // App mode (General) and contrast themes (Accessibility, Color); Switch does nothing when the look stays the same.
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Accessibility or UserPreferenceCategory.Color && IsHandleCreated)
         {
-            BeginInvoke(() => Theme.Switch(this, Appearance.System)); // raised on another thread
+            BeginInvoke(() =>
+            {
+                Theme.Switch(this, _settings.Appearance); // raised on another thread
+                _settingsView.LoadValues(); // its note on contrast themes
+            });
         }
     }
 
@@ -158,9 +250,26 @@ internal sealed class frmMain : Form
         base.OnFormClosing(e);
     }
 
-    /// <summary>Ctrl+1 to Ctrl+6 open the sections in menu order.</summary>
+    /// <summary>
+    /// Ctrl+1 to Ctrl+6 open the sections in menu order; Ctrl+F, F5 and Esc go to the open section (search, read again,
+    /// cancel). Esc only stops something running; otherwise it does what it always does.
+    /// </summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_sections.FirstOrDefault(s => s.Key == _current).Page is IShortcutPage page)
+        {
+            switch (keyData)
+            {
+                case Keys.Control | Keys.F:
+                    page.FocusFind();
+                    return true;
+                case Keys.F5 when page.ReadAgain():
+                    return true;
+                case Keys.Escape when page.CancelRunning():
+                    return true;
+            }
+        }
+
         Keys key = keyData & Keys.KeyCode;
         if ((keyData & Keys.Modifiers) == Keys.Control && key is >= Keys.D1 and <= Keys.D9)
         {
@@ -176,6 +285,28 @@ internal sealed class frmMain : Form
     }
 
     private void Save() => _settings.Save(AppSettings.DefaultPath);
+
+
+    /// <summary>The shortcut of each button that has one, in its tooltip, so they can be found.</summary>
+    private void ShowShortcuts(Control root)
+    {
+        foreach (Control control in root.Controls)
+        {
+            string? tip = control switch
+            {
+                Button { Text: "Look again" } => "Look again (F5)",
+                Button { Text: "Cancel" } => "Cancel (Esc)",
+                TextBox { PlaceholderText: "file name" } => "Find a file in every log (Ctrl+F)",
+                _ => null,
+            };
+            if (tip is not null)
+            {
+                _tips.SetToolTip(control, tip);
+            }
+
+            ShowShortcuts(control);
+        }
+    }
 
     private NavButton AddSection(string key, string text, string glyph, Control page)
     {
@@ -203,6 +334,7 @@ internal sealed class frmMain : Form
             section.Page.Visible = shown;
             if (shown)
             {
+                section.Button.Dot = false; // seen
                 ActiveControl = section.Button; // not the first text box of the section, which would select its text
             }
         }
@@ -223,6 +355,8 @@ internal sealed class frmMain : Form
     private void SettingsChanged()
     {
         ShowLibrary();
+        _sort.RefreshLibraryCard();
+        _ = CountWaitingAsync(walk: true);
         _sort.RefreshRecentFolders();
         _near.ApplySettings();
         _compress.ApplySettings();

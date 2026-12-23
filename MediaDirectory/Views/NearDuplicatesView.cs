@@ -7,7 +7,7 @@ namespace MediaDirectory;
 /// the progress; then every lesser copy next to the file it would be kept for, ticked, so the wrong ones can be unticked
 /// before anything moves to <c>_similar</c>. Nothing is ever deleted.
 /// </summary>
-internal sealed class NearDuplicatesView : UserControl
+internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 {
     private const string Product = "Media Directory";
     private readonly OperationGate _gate;
@@ -217,6 +217,27 @@ internal sealed class NearDuplicatesView : UserControl
 
     /// <summary>True while searching or moving; the main window does not close then.</summary>
     public bool IsBusy => _cancellation is not null || _moving;
+
+    public void FocusFind()
+    {
+        if (_setupScroll.Visible)
+        {
+            _folder.Focus();
+        }
+    }
+
+    public bool ReadAgain() => false;
+
+    public bool CancelRunning()
+    {
+        if (_cancellation is null || !_cancel.Enabled)
+        {
+            return false; // a move is never stopped halfway from the keyboard
+        }
+
+        Cancel();
+        return true;
+    }
 
     /// <summary>The button Enter presses: only "Find near duplicates". Moving files always needs a click.</summary>
     public Button? RunButton => !IsBusy && _setupScroll.Visible ? _find : null;
@@ -468,6 +489,7 @@ internal sealed class NearDuplicatesView : UserControl
         _bar.Indeterminate = !counting;
         if (counting)
         {
+            _gate.Report((double)p.Done / p.Total);
             _bar.Maximum = p.Total;
             _bar.Value = p.Done;
             _timeLeft.Text = ProgressEstimate.Remaining(p.Done, p.Total, _stageClock!.Elapsed) is { } left
@@ -535,6 +557,7 @@ internal sealed class NearDuplicatesView : UserControl
         catch (Exception ex)
         {
             _cancellation = null;
+            _gate.ReportFailure();
             ShowSetup();
             MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }

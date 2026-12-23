@@ -10,7 +10,7 @@ namespace MediaDirectory;
 /// with them, with the space the checked ones need; while compressing, the progress; at the end what was saved, and the
 /// videos that could not be done, ready to try again. Originals are moved to <c>_originals</c>, never deleted.
 /// </summary>
-internal sealed class CompressView : UserControl
+internal sealed class CompressView : UserControl, IShortcutPage
 {
     private const string Product = "Media Directory";
     private readonly OperationGate _gate;
@@ -220,6 +220,36 @@ internal sealed class CompressView : UserControl
 
     /// <summary>True while scanning or compressing; the main window does not close then.</summary>
     public bool IsBusy => _cancellation is not null;
+
+    public void FocusFind()
+    {
+        if (_filters.Visible && _filters.Controls.OfType<TextBox>().FirstOrDefault(t => t.Visible) is { } filter)
+        {
+            filter.Focus(); // the File filter of the list
+        }
+        else if (_folder.Visible)
+        {
+            _folder.Focus();
+        }
+    }
+
+    public bool ReadAgain() => false;
+
+    public bool CancelRunning()
+    {
+        if (_cancellation is null || !_cancel.Enabled)
+        {
+            return false;
+        }
+
+        if (MessageBox.Show(FindForm(), "Stop now? A video being compressed keeps its original; the ones already done stay done.",
+                Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+        {
+            Cancel();
+        }
+
+        return true;
+    }
 
     /// <summary>The button Enter presses: only "Scan videos". Compressing always needs a click.</summary>
     public Button? RunButton => !IsBusy && _setupScroll.Visible && _scan.Enabled ? _scan : null;
@@ -521,6 +551,7 @@ internal sealed class CompressView : UserControl
             _scanBar.Indeterminate = p.Total == 0;
             _scanBar.Maximum = Math.Max(1, p.Total);
             _scanBar.Value = p.Done;
+            _gate.Report(p.Total > 0 ? (double)p.Done / p.Total : 0);
             _scanTitle.Text = p.Total == 0 ? "No videos found" : $"Reading {p.Done} of {Wording.Plural(p.Total, "video")}";
         });
 
@@ -545,6 +576,7 @@ internal sealed class CompressView : UserControl
         catch (Exception ex)
         {
             _cancellation = null;
+            _gate.ReportFailure();
             ShowSetup();
             MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -825,6 +857,7 @@ internal sealed class CompressView : UserControl
         }
         catch (Exception ex)
         {
+            _gate.ReportFailure();
             MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
             result = new CompressionResult(selected.Count, [], [], Cancelled: true);
         }
@@ -855,6 +888,8 @@ internal sealed class CompressView : UserControl
         {
             return; // a late report of a video that already ended
         }
+
+        _gate.Report(p.Share);
 
         _currentIndex = p.Index;
         bool convert = p.Video.State == VideoState.Convert;

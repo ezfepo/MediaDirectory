@@ -38,15 +38,6 @@ internal static class ActivityLog
     /// <summary>Rows of one log further apart than this start a new run.</summary>
     public static readonly TimeSpan RunGap = TimeSpan.FromMinutes(10);
 
-    private static readonly (string Name, ActivityKind Kind)[] Logs =
-    [
-        (MediaOrganizer.LogFileName, ActivityKind.Sort),
-        (SimilarFinder.LogFileName, ActivityKind.NearDuplicates),
-        (CompressionRun.LogFileName, ActivityKind.Compress),
-        (System.IO.Path.GetFileNameWithoutExtension(CompressionRun.LogFileName) + " (2).csv", ActivityKind.Compress),
-        (ReviewFolders.LogFileName, ActivityKind.Review),
-    ];
-
     public static string KindText(ActivityKind kind) => kind switch
     {
         ActivityKind.NearDuplicates => "Near duplicates",
@@ -54,17 +45,34 @@ internal static class ActivityLog
     };
 
     /// <summary>Every run found in the logs under <paramref name="root"/>, the newest first.</summary>
-    public static List<ActivityRun> Find(string root, CancellationToken token = default)
+    public static List<ActivityRun> Find(string root, CancellationToken token = default) =>
+        FindIn(LibraryIndex.Walk(root, token).Logs, token);
+
+    /// <summary>Every run in these logs (those that are gone are skipped), the newest first.</summary>
+    public static List<ActivityRun> FindIn(IEnumerable<string> logs, CancellationToken token = default)
     {
         List<ActivityRun> runs = [];
-        foreach ((string path, ActivityKind kind) in LogFiles(root))
+        foreach (string path in logs.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             token.ThrowIfCancellationRequested();
-            runs.AddRange(Group(Read(path, kind)));
+            if (KindOf(path) is { } kind && File.Exists(path))
+            {
+                runs.AddRange(Group(Read(path, kind)));
+            }
         }
 
         return [.. runs.OrderByDescending(r => r.End).ThenBy(r => r.LogPath, StringComparer.OrdinalIgnoreCase)];
     }
+
+    /// <summary>Which page writes a log, by its file name; null for any other file.</summary>
+    public static ActivityKind? KindOf(string path) => System.IO.Path.GetFileName(path).ToLowerInvariant() switch
+    {
+        var n when n == MediaOrganizer.LogFileName => ActivityKind.Sort,
+        var n when n == SimilarFinder.LogFileName => ActivityKind.NearDuplicates,
+        var n when n == ReviewFolders.LogFileName => ActivityKind.Review,
+        var n when n.StartsWith(System.IO.Path.GetFileNameWithoutExtension(CompressionRun.LogFileName), StringComparison.Ordinal) => ActivityKind.Compress,
+        _ => null,
+    };
 
     /// <summary>The rows of one log; rows that cannot be read (no date, cut short) are left out.</summary>
     internal static List<ActivityEntry> Read(string path, ActivityKind kind)
@@ -220,35 +228,4 @@ internal static class ActivityLog
 
     private static long Number(string text) =>
         long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) ? value : 0;
-
-    /// <summary>The logs under the root, in it and in its folders; "_" folders, junctions and links are not entered.</summary>
-    private static IEnumerable<(string Path, ActivityKind Kind)> LogFiles(string root)
-    {
-        var pending = new Stack<string>([root]);
-        var options = new EnumerationOptions
-        {
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
-        };
-        while (pending.Count > 0)
-        {
-            string current = pending.Pop();
-            foreach ((string name, ActivityKind kind) in Logs)
-            {
-                string path = System.IO.Path.Combine(current, name);
-                if (File.Exists(path))
-                {
-                    yield return (path, kind);
-                }
-            }
-
-            foreach (string child in Directory.EnumerateDirectories(current, "*", options))
-            {
-                if (!System.IO.Path.GetFileName(child).StartsWith('_'))
-                {
-                    pending.Push(child);
-                }
-            }
-        }
-    }
 }
