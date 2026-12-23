@@ -64,12 +64,39 @@ internal static class ReviewFolders
     internal static IntPtr OwnerWindow { get; set; }
 
     /// <summary>The files set aside anywhere under <paramref name="root"/>, with why they were and where they came from.</summary>
-    public static List<ReviewItem> Find(string root, CancellationToken token = default)
+    public static List<ReviewItem> Find(string root, CancellationToken token = default) =>
+        FindIn(LibraryIndex.Walk(root, token).SideFolders, token);
+
+    /// <summary>How many media files in these side folders wait for review (not kept here); reads only the folder lists.</summary>
+    public static int CountWaiting(IEnumerable<string> sideFolders)
+    {
+        int count = 0;
+        foreach (string side in sideFolders.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(side))
+            {
+                continue;
+            }
+
+            HashSet<string> reviewed = ReadReviewed(side);
+            count += Directory.EnumerateFiles(side).Select(Path.GetFileName).Count(n => IsMedia(n!) && !reviewed.Contains(n!));
+        }
+
+        return count;
+    }
+
+    /// <summary>The files set aside in these side folders (those that are gone are skipped).</summary>
+    public static List<ReviewItem> FindIn(IEnumerable<string> sideFolders, CancellationToken token = default)
     {
         List<ReviewItem> items = [];
-        foreach (string side in SideFolders(root))
+        foreach (string side in sideFolders.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             token.ThrowIfCancellationRequested();
+            if (!Directory.Exists(side))
+            {
+                continue;
+            }
+
             string folder = Path.GetFileName(side);
             string sorted = Path.GetDirectoryName(side)!;
             bool similarFolder = folder.Equals(SimilarFinder.SimilarFolder, StringComparison.OrdinalIgnoreCase);
@@ -250,15 +277,18 @@ internal static class ReviewFolders
         MediaOrganizer.CreatedFolders created = new();
         StreamWriter? log = null;
         string? stopped = null;
-        Dictionary<string, ReviewItem> now = Find(root, token).ToDictionary(i => i.Path, StringComparer.OrdinalIgnoreCase);
+        // Only the folders of these files are read again: enough to act on each as it is now, without walking the library.
+        List<ReviewItem> listed = [.. items];
+        Dictionary<string, ReviewItem> now = FindIn(listed.Select(i => Path.GetDirectoryName(i.Path)!), token)
+            .ToDictionary(i => i.Path, StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (ReviewItem listed in items)
+            foreach (ReviewItem asked in listed)
             {
                 token.ThrowIfCancellationRequested();
-                if (!now.TryGetValue(listed.Path, out ReviewItem? item) || !File.Exists(item.Path))
+                if (!now.TryGetValue(asked.Path, out ReviewItem? item) || !File.Exists(item.Path))
                 {
-                    notDone.Add((listed, "it is not there anymore"));
+                    notDone.Add((asked, "it is not there anymore"));
                     continue;
                 }
 
@@ -419,36 +449,6 @@ internal static class ReviewFolders
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-        }
-    }
-
-    /// <summary>
-    /// The side folders under the root, at any depth. Other folders starting with "_" (_originals) are not entered, nor
-    /// junctions, links or mounted folders, which may lead to another drive or back up the tree.
-    /// </summary>
-    private static IEnumerable<string> SideFolders(string root)
-    {
-        var pending = new Stack<string>([root]);
-        var options = new EnumerationOptions
-        {
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
-        };
-        while (pending.Count > 0)
-        {
-            string current = pending.Pop();
-            foreach (string child in Directory.EnumerateDirectories(current, "*", options).Order(StringComparer.OrdinalIgnoreCase))
-            {
-                string name = Path.GetFileName(child);
-                if (Folders.Contains(name, StringComparer.OrdinalIgnoreCase))
-                {
-                    yield return child;
-                }
-                else if (!name.StartsWith('_'))
-                {
-                    pending.Push(child);
-                }
-            }
         }
     }
 

@@ -157,6 +157,19 @@ public class ReviewFoldersTests : IDisposable
     }
 
     [Fact]
+    public void The_menu_counts_the_files_still_waiting_for_review()
+    {
+        using var temp = new TempFolder();
+        temp.Write("_review/a.jpg", "a");
+        temp.Write("_review/b.mp4", "b");
+        temp.Write("_review/notes.txt", "not media");
+        temp.Write("_review/" + ReviewFolders.ReviewedListName, "b.mp4");
+        temp.Write("2025/_duplicates/c.jpg", "c");
+
+        Assert.Equal(2, ReviewFolders.CountWaiting([temp.Combine("_review"), temp.Combine("2025", "_duplicates"), temp.Combine("gone")]));
+    }
+
+    [Fact]
     public void Nothing_is_deleted_where_there_is_no_recycle_bin()
     {
         using var temp = new TempFolder();

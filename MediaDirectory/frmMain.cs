@@ -71,6 +71,11 @@ internal sealed class frmMain : Form
             {
                 button.Dot = true;
             }
+
+            if (ended.Page is "Sort new files" or "Near duplicates" or "Review folders")
+            {
+                _ = CountWaitingAsync(walk: true); // those change what waits for review
+            }
         };
         _sort = new SortView(settings, Save, gate);
         _near = new NearDuplicatesView(settings, Save, gate);
@@ -137,6 +142,52 @@ internal sealed class frmMain : Form
         {
             WindowState = FormWindowState.Maximized;
         }
+    }
+
+    protected override async void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        await CountWaitingAsync(walk: true);
+    }
+
+    /// <summary>
+    /// Shows on Review folders how many files in the library wait for review: at once from the folders found last time,
+    /// then, with <paramref name="walk"/>, after looking for folders added since. Only reads.
+    /// </summary>
+    private async Task CountWaitingAsync(bool walk)
+    {
+        NavButton review = _sections.First(s => s.Key == ReviewKey).Button;
+        string library = _settings.LibraryPath;
+        if (library.Length == 0 || !Directory.Exists(library))
+        {
+            review.Badge = null;
+            return;
+        }
+
+        try
+        {
+            if (LibraryIndex.Known(library) is { } known)
+            {
+                review.Badge = Waiting(await Task.Run(() => ReviewFolders.CountWaiting(known.SideFolders)));
+            }
+
+            if (walk)
+            {
+                FolderIndex fresh = await Task.Run(() => LibraryIndex.Refresh(library));
+                review.Badge = Waiting(await Task.Run(() => ReviewFolders.CountWaiting(fresh.SideFolders)));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // only a hint: left as it was
+        }
+
+        static string? Waiting(int count) => count switch
+        {
+            0 => null,
+            > 999 => "999+",
+            _ => count.ToString(System.Globalization.CultureInfo.CurrentCulture),
+        };
     }
 
     protected override void OnActivated(EventArgs e)
@@ -245,6 +296,7 @@ internal sealed class frmMain : Form
     private void SettingsChanged()
     {
         ShowLibrary();
+        _ = CountWaitingAsync(walk: true);
         _sort.RefreshRecentFolders();
         _near.ApplySettings();
         _compress.ApplySettings();

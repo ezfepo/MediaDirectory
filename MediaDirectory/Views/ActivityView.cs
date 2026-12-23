@@ -256,8 +256,22 @@ internal sealed class ActivityView : UserControl
         var clock = Stopwatch.StartNew();
         try
         {
-            _all = await Task.Run(() => ActivityLog.Find(folder));
             _root = folder;
+            FolderIndex? known = LibraryIndex.Known(folder);
+            if (known is not null)
+            {
+                // The logs found last time, read at once; then a walk for logs written in new folders since.
+                _all = await Task.Run(() => ActivityLog.FindIn(known.Logs));
+                ShowRuns();
+                _status.Text = "Looking for new logs...";
+            }
+
+            FolderIndex fresh = await Task.Run(() => LibraryIndex.Refresh(folder));
+            if (known is null || !fresh.Logs.SequenceEqual(known.Logs, StringComparer.OrdinalIgnoreCase))
+            {
+                _all = await Task.Run(() => ActivityLog.FindIn(fresh.Logs));
+            }
+
             _loaded = true;
             _settings.ActivityFolder = string.Equals(folder, _settings.LibraryPath, StringComparison.OrdinalIgnoreCase) ? "" : folder;
             _save();

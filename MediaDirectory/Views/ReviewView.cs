@@ -247,8 +247,25 @@ internal sealed class ReviewView : UserControl
         try
         {
             bool byMonth = _settings.GroupByMonth;
-            _rows = await Task.Run(() => ReviewFolders.Find(folder).Select(i => new ReviewRow(i, Describe(i, byMonth))).ToList());
+            List<ReviewRow> Read(IEnumerable<string> sides) =>
+                [.. ReviewFolders.FindIn(sides).Select(i => new ReviewRow(i, Describe(i, byMonth)))];
+
             _root = folder;
+            FolderIndex? known = LibraryIndex.Known(folder);
+            if (known is not null)
+            {
+                // The folders found last time, read at once; then a walk for folders added since.
+                _rows = await Task.Run(() => Read(known.SideFolders));
+                ShowRows();
+                _status.Text = "Looking for new folders set aside...";
+            }
+
+            FolderIndex fresh = await Task.Run(() => LibraryIndex.Refresh(folder));
+            if (known is null || !fresh.SideFolders.SequenceEqual(known.SideFolders, StringComparer.OrdinalIgnoreCase))
+            {
+                _rows = await Task.Run(() => Read(fresh.SideFolders));
+            }
+
             _loaded = true;
             _settings.ReviewFolder = string.Equals(folder, _settings.LibraryPath, StringComparison.OrdinalIgnoreCase) ? "" : folder;
             _save();
@@ -320,6 +337,7 @@ internal sealed class ReviewView : UserControl
             link.LinkVisited = k == (key ?? "");
         }
 
+        HashSet<string> wasChecked = [.. CheckedItems().Select(i => i.Path)]; // kept when the list is read again
         IEnumerable<ReviewRow> shown = key switch
         {
             null => _rows.Where(r => !r.Item.Reviewed),
@@ -330,7 +348,7 @@ internal sealed class ReviewView : UserControl
         foreach (ReviewRow row in shown)
         {
             DataGridViewRow line = _grid.Rows[_grid.Rows.Add()];
-            line.Cells[CheckColumn].Value = false;
+            line.Cells[CheckColumn].Value = wasChecked.Contains(row.Item.Path);
             line.Cells["File"].Value = row.Item.Name;
             line.Cells["File"].ToolTipText = row.Item.Path;
             line.Cells["Folder"].Value = Relative(Path.GetDirectoryName(row.Item.Path)!);
