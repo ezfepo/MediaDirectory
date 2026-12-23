@@ -112,14 +112,18 @@ earliest). It does not recurse into subdirectories.
   (15/50/85% of the length), hashed like photos in 8 orientations (cache `_video-similarity-cache.tsv`). A lesser copy has about the same
   length (+-2 s or 5%), distance <= 8 on every frame and dimensions or size >= 20% smaller. Same `_similar` folder and log.
 - `ReviewFolders.cs` — the Review folders page without its window. `Find` lists the media in the side folders at any depth
-  (other `_` folders are not entered), with the reason from the sort's run log (by name, also without a ` (2)` copy number)
-  or, for `_similar`, where the copy came from (`_similar-log.csv` next to it, matched by file name). Back: `_similar` copies
-  go back where they came from (unknown: not moved); the others to their day folder under the sorted folder, dated as the sort
-  does (Group by month followed). Keep here writes the name to `_reviewed.txt` in that folder (the page hides them except under
-  Reviewed). Move to Recycle Bin only where the drive has one (fixed local disk and `SHQueryRecycleBin`; never network or
-  removable drives), through `SHFileOperation` with undo and the "would delete for good" warning; seams `RecycleBinAvailable`
-  and `SendToRecycleBin`. Every action is logged to `_review-log.csv` in the folder looked at: opened before the first file
-  (unwritable: nothing happens), a row that fails moves its file back; nothing is ever overwritten.
+  (other `_` folders, junctions and links are not entered), with the reason from the sort's run log (by name, also without a
+  ` (2)` copy number) or, for `_similar`, where the copy came from and its kept file (`_similar-log.csv` next to it, matched by
+  file name; logged paths are re-rooted under the folder as it is now with `Rebase`, and one that was outside the searched folder
+  is "not known", never followed). Back: `_similar` copies go back where they came from (unknown: not moved); the others to their
+  day folder under the sorted folder, dated as the sort does (Group by month followed). Keep here writes the name to
+  `_reviewed.txt` in that folder (hidden except under Reviewed; names leave the list when their file is moved back or recycled).
+  Move to Recycle Bin only where Windows really keeps the file (`HasRecycleBin`: fixed local disk by its own letter, no SUBST,
+  no junction/link/mounted folder on the way, bin not off by policy or per volume, file not bigger than the bin), and a
+  `_similar`/`_duplicates` copy only while the file it copies exists; through `SHFileOperation` with undo and the "would delete
+  for good" warning owned by the window; seams `RecycleBinAvailable` and `SendToRecycleBin`. Each action lists the files again
+  first (a file gone since is left alone). Every action is logged to `_review-log.csv` in the folder looked at: opened before the
+  first file (unwritable: nothing happens), a row that fails moves its file back; nothing is ever overwritten.
 - `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.
 - `MediaDirectory/app.ico` — application icon (also used as the .exe icon via
   `ApplicationIcon` in the csproj).

@@ -54,8 +54,10 @@ public class ReviewFoldersTests : IDisposable
         temp.WriteJpeg("_similar/unknown.jpg", 600, 800);
         temp.Write(SimilarFinder.LogFileName, "kept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions;moved_to" +
             Environment.NewLine + string.Join(';', kept, from, "0", "100", "10", "1200x1600", "600x800", moved) +
-            Environment.NewLine + string.Join(';', kept, from + "2", "0", "100", "10", "1200x1600", "600x800", @"Z:\SHORT~1\_similar\short.jpg"));
-        temp.WriteJpeg("_similar/short.jpg", 600, 800); // the log spelled its folder another way (an 8.3 name)
+            Environment.NewLine + string.Join(';', @"Z:\OLD~1\2025\IMG_9.jpg", @"Z:\OLD~1\2025\IMG-WA9.jpg", "0", "100", "10", "1200x1600", "600x800", @"Z:\OLD~1\_similar\short.jpg") +
+            Environment.NewLine + string.Join(';', kept, @"E:\elsewhere\IMG-WA7.jpg", "0", "100", "10", "1200x1600", "600x800", @"Z:\OLD~1\_similar\away.jpg"));
+        temp.WriteJpeg("_similar/short.jpg", 600, 800); // the folder had another name or drive letter when it was searched
+        temp.WriteJpeg("_similar/away.jpg", 600, 800); // its origin was outside the searched folder: never followed
 
         List<ReviewItem> items = ReviewFolders.Find(temp.Path);
 
@@ -64,7 +66,10 @@ public class ReviewFoldersTests : IDisposable
         Assert.Equal("smaller copy of IMG_0062.jpg", copy.Reason);
         Assert.Equal(from, ReviewFolders.BackTarget(copy, groupByMonth: false));
         Assert.Null(ReviewFolders.BackTarget(Item(items, "unknown.jpg"), groupByMonth: false));
-        Assert.Equal(from + "2", Item(items, "short.jpg").CameFrom);
+        Assert.Equal(temp.Combine("2025", "IMG-WA9.jpg"), Item(items, "short.jpg").CameFrom);
+        Assert.Equal(temp.Combine("2025", "IMG_9.jpg"), Item(items, "short.jpg").Kept);
+        Assert.Null(Item(items, "away.jpg").CameFrom);
+        Assert.Null(ReviewFolders.BackTarget(Item(items, "away.jpg"), groupByMonth: false));
     }
 
     [Fact]
@@ -166,7 +171,7 @@ public class ReviewFoldersTests : IDisposable
         Assert.Equal(0, outcome.Done);
         Assert.False(asked);
         Assert.True(File.Exists(a));
-        Assert.Contains("no Recycle Bin", ReviewFolders.WhyNoRecycleBin(items));
+        Assert.Contains("for good", ReviewFolders.WhyNotRecycle(items));
         Assert.False(File.Exists(temp.Combine(ReviewFolders.LogFileName))); // nothing to log
     }
 
@@ -176,6 +181,10 @@ public class ReviewFoldersTests : IDisposable
         using var temp = new TempFolder();
         string a = temp.WriteJpeg("_duplicates/a.jpg", 800, 600, salt: "a");
         string b = temp.WriteJpeg("_duplicates/b.jpg", 800, 600, salt: "b");
+        string original = temp.WriteJpeg("2020-05-05/a.jpg", 800, 600, salt: "a");
+        temp.Write(MediaOrganizer.LogFileName, "date;file;destination;reason" + Environment.NewLine +
+            $"2020-05-05 10:00:00;a.jpg;_duplicates;exact duplicate of {original}" + Environment.NewLine +
+            $"2020-05-05 10:00:01;b.jpg;_duplicates;exact duplicate of {original}");
         ReviewFolders.RecycleBinAvailable = _ => true;
         ReviewFolders.SendToRecycleBin = path =>
         {
@@ -191,7 +200,7 @@ public class ReviewFoldersTests : IDisposable
 
         ReviewOutcome outcome = ReviewFolders.MoveToRecycleBin(temp.Path, items);
 
-        Assert.Null(ReviewFolders.WhyNoRecycleBin(items));
+        Assert.Null(ReviewFolders.WhyNotRecycle(items));
         Assert.Equal(1, outcome.Done);
         Assert.True(File.Exists(b));
         Assert.Contains("did not move it", Assert.Single(outcome.NotDone).Reason);
@@ -215,7 +224,8 @@ public class ReviewFoldersTests : IDisposable
     {
         using var temp = new TempFolder();
 
-        Assert.True(_realBin(temp.Combine("a.jpg"))); // the temporary folder is on a fixed disk
+        Assert.True(_realBin(temp.WriteJpeg("a.jpg", 64, 64))); // the temporary folder is on a fixed disk
+        Assert.False(_realBin(temp.Combine("missing.jpg")));
         Assert.False(_realBin(@"\\server\share\a.jpg"));
     }
 
@@ -229,13 +239,95 @@ public class ReviewFoldersTests : IDisposable
         }
 
         using var temp = new TempFolder();
-        string file = temp.WriteJpeg("_duplicates/md-recycle-check.jpg", 64, 64);
+        string file = temp.WriteJpeg("_review/md-recycle-check.jpg", 64, 64);
 
         ReviewOutcome outcome = ReviewFolders.MoveToRecycleBin(temp.Path, ReviewFolders.Find(temp.Path));
 
         Assert.Equal(1, outcome.Done);
         Assert.False(File.Exists(file));
     }
+
+    [Fact]
+    public void A_copy_is_kept_while_the_file_it_copies_is_not_there()
+    {
+        using var temp = new TempFolder();
+        string a = temp.WriteJpeg("_duplicates/a.jpg", 800, 600);
+        temp.WriteJpeg("_duplicates/b.jpg", 800, 600, salt: "b");
+        temp.Write(MediaOrganizer.LogFileName, "date;file;destination;reason" + Environment.NewLine +
+            $"2020-05-05 10:00:00;a.jpg;_duplicates;exact duplicate of {temp.Combine("2020-05-05", "gone.jpg")}");
+        ReviewFolders.RecycleBinAvailable = _ => true;
+        ReviewFolders.SendToRecycleBin = _ => throw new InvalidOperationException("must not be asked");
+        List<ReviewItem> items = ReviewFolders.Find(temp.Path);
+
+        ReviewOutcome outcome = ReviewFolders.MoveToRecycleBin(temp.Path, items);
+
+        Assert.Equal(0, outcome.Done);
+        Assert.True(File.Exists(a));
+        Assert.Contains("gone.jpg) is not there anymore", Item(items, "a.jpg").RecycleProblem);
+        Assert.Contains("not known", Item(items, "b.jpg").RecycleProblem); // no line in the run log
+    }
+
+    [Fact]
+    public void Acting_lists_the_files_again_and_leaves_alone_those_gone_since()
+    {
+        using var temp = new TempFolder();
+        string a = temp.WriteJpeg("_review/a.jpg", 800, 600, "Canon", "EOS", "2020:05:05 10:00:00");
+        List<ReviewItem> items = ReviewFolders.Find(temp.Path);
+        File.Move(a, temp.Combine("elsewhere.jpg")); // moved by hand after the page listed it
+
+        ReviewOutcome outcome = ReviewFolders.MoveBack(temp.Path, items, groupByMonth: false);
+
+        Assert.Equal(0, outcome.Done);
+        Assert.Equal("it is not there anymore", Assert.Single(outcome.NotDone).Reason);
+    }
+
+    [Fact]
+    public void A_file_moved_back_is_taken_off_the_reviewed_list()
+    {
+        using var temp = new TempFolder();
+        temp.WriteJpeg("_review/a.jpg", 800, 600, "Canon", "EOS", "2020:05:05 10:00:00");
+        ReviewFolders.KeepHere(ReviewFolders.Find(temp.Path));
+
+        ReviewFolders.MoveBack(temp.Path, ReviewFolders.Find(temp.Path), groupByMonth: false);
+
+        Assert.Empty(File.ReadAllLines(temp.Combine("_review", ReviewFolders.ReviewedListName)));
+    }
+
+    [Fact]
+    public void Junctions_are_not_followed_when_listing()
+    {
+        using var temp = new TempFolder();
+        temp.WriteJpeg("other/_review/far.jpg", 800, 600);
+        Directory.CreateDirectory(temp.Combine("library"));
+        // A junction (as "mklink /J" makes; unlike a symbolic link it needs no special right).
+        using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+            $"/c mklink /J \"{temp.Combine("library", "link")}\" \"{temp.Combine("other")}\"") { CreateNoWindow = true, UseShellExecute = false })!)
+        {
+            mklink.WaitForExit();
+        }
+
+        Assert.True(new DirectoryInfo(temp.Combine("library", "link")).Attributes.HasFlag(FileAttributes.ReparsePoint));
+        Assert.True(File.Exists(temp.Combine("library", "link", "_review", "far.jpg"))); // reachable through it
+
+        try
+        {
+            Assert.Empty(ReviewFolders.Find(temp.Combine("library")));
+        }
+        finally
+        {
+            Directory.Delete(temp.Combine("library", "link")); // the junction only, not what it points to
+        }
+    }
+
+    [Theory]
+    [InlineData(@"E:\Pictures\2023\a.jpg", @"E:\Pictures", @"F:\Pictures\2023\a.jpg")]
+    [InlineData(@"E:\PICTURES\a.jpg", @"E:\Pictures\", @"F:\Pictures\a.jpg")]
+    [InlineData(@"E:\Other\a.jpg", @"E:\Pictures", null)]
+    [InlineData(@"E:\Pictures\..\a.jpg", @"E:\Pictures", null)]
+    [InlineData(@"a.jpg", @"E:\Pictures", null)]
+    [InlineData(@"E:\Pictures\a.jpg", null, null)]
+    public void A_logged_path_is_followed_only_inside_the_searched_folder(string logged, string? loggedRoot, string? expected) =>
+        Assert.Equal(expected, ReviewFolders.Rebase(logged, loggedRoot, @"F:\Pictures"));
 
     [Theory]
     [InlineData("IMG_1 (2).jpg", "IMG_1.jpg")]

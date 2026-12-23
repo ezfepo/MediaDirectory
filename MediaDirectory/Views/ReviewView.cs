@@ -388,7 +388,7 @@ internal sealed class ReviewView : UserControl
         _explorer.Enabled = any;
         _keep.Enabled = any && items.Any(i => !i.Reviewed);
         _back.Enabled = any;
-        string? noBin = items.Count > 0 ? ReviewFolders.WhyNoRecycleBin(items) : null;
+        string? noBin = ReviewFolders.WhyNotRecycle(items); // worked out while listing: no disk access per click
         _recycle.Enabled = any && noBin is null;
         _note.ForeColor = noBin is null ? Theme.Muted : Theme.Warning;
         _note.Text = noBin ?? _result;
@@ -427,7 +427,8 @@ internal sealed class ReviewView : UserControl
         string? question = action switch
         {
             ReviewAction.Back => $"Move {Wording.Plural(items.Count, "file")} back to where the list says? Nothing is overwritten.",
-            ReviewAction.Recycle => $"Move {Wording.Plural(items.Count, "file")} to the Recycle Bin? You can restore them from there.",
+            ReviewAction.Recycle => $"Move {Wording.Plural(items.Count, "file")} to the Recycle Bin? You can restore them from there." +
+                Environment.NewLine + Environment.NewLine + "If Windows ever asks to delete a file for good, choose No.",
             _ => null,
         };
         if (question is not null &&
@@ -441,15 +442,26 @@ internal sealed class ReviewView : UserControl
         UpdateChecked();
         string root = _root;
         bool byMonth = _settings.GroupByMonth;
-        ReviewOutcome outcome;
+        ReviewFolders.OwnerWindow = FindForm()?.Handle ?? IntPtr.Zero; // a question from Windows shows over this window
         try
         {
-            outcome = await Task.Run(() => action switch
+            ReviewOutcome outcome = await Task.Run(() => action switch
             {
                 ReviewAction.Back => ReviewFolders.MoveBack(root, items, byMonth),
                 ReviewAction.Recycle => ReviewFolders.MoveToRecycleBin(root, items),
                 _ => ReviewFolders.KeepHere(items),
             });
+            _result = ReviewFolders.Describe(outcome, action switch
+            {
+                ReviewAction.Back => ReviewVerb.Back,
+                ReviewAction.Recycle => ReviewVerb.Recycled,
+                _ => ReviewVerb.Kept,
+            });
+        }
+        catch (Exception ex)
+        {
+            // Whatever went wrong, what was done is in the log; the list below shows where the files are now.
+            _result = $"Stopped by an error: {ex.Message} What was done is in {ReviewFolders.LogFileName}.";
         }
         finally
         {
@@ -457,12 +469,6 @@ internal sealed class ReviewView : UserControl
             Cursor = Cursors.Default;
         }
 
-        _result = ReviewFolders.Describe(outcome, action switch
-        {
-            ReviewAction.Back => ReviewVerb.Back,
-            ReviewAction.Recycle => ReviewVerb.Recycled,
-            _ => ReviewVerb.Kept,
-        });
         await LookAsync(keepResult: true);
     }
 
