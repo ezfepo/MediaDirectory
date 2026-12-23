@@ -12,6 +12,7 @@ internal sealed class NavButton : Button
     private bool _selected;
     private bool _hover;
     private string? _badge;
+    private string? _running;
     private bool _dot;
 
     public NavButton(string text, string glyph)
@@ -56,6 +57,24 @@ internal sealed class NavButton : Button
         }
     }
 
+    /// <summary>How far an operation running in this section is ("61%", or "…" before it says), or null; shown over the rest.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string? Running
+    {
+        get => _running;
+        set
+        {
+            if (_running == value)
+            {
+                return;
+            }
+
+            _running = string.IsNullOrEmpty(value) ? null : value;
+            Describe();
+            Invalidate();
+        }
+    }
+
     /// <summary>A dot on the right: something ended in this section while another one was shown.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Dot
@@ -73,6 +92,7 @@ internal sealed class NavButton : Button
     private void Describe() => AccessibleDescription = string.Join(", ", new[]
     {
         _selected ? "Current section" : null,
+        _running is null ? null : $"Running, {_running}",
         _badge is null ? null : $"{_badge} waiting",
         _dot ? "Finished" : null,
     }.Where(s => s is not null)) is { Length: > 0 } text ? text : null;
@@ -117,19 +137,29 @@ internal sealed class NavButton : Button
         int left = LogicalToDeviceUnits(14);
         int iconWidth = LogicalToDeviceUnits(30);
         int right = Width - LogicalToDeviceUnits(10);
-        if (_badge is not null)
+        string? pillText = _running ?? _badge;
+        if (pillText is not null)
         {
-            Size text = TextRenderer.MeasureText(g, _badge, Theme.Small, Size.Empty, TextFormatFlags.NoPadding);
+            // A running operation: an outlined pill in the accent colour; a count: a filled one.
+            Size text = TextRenderer.MeasureText(g, pillText, Theme.Small, Size.Empty, TextFormatFlags.NoPadding);
             int pad = LogicalToDeviceUnits(7);
             var pill = new Rectangle(right - text.Width - (2 * pad), (Height - text.Height - LogicalToDeviceUnits(4)) / 2,
                 text.Width + (2 * pad), text.Height + LogicalToDeviceUnits(4));
             using (GraphicsPath pillPath = Theme.RoundedRectangle(pill, pill.Height / 2f))
-            using (var fill = new SolidBrush(Theme.Accent))
             {
-                g.FillPath(fill, pillPath);
+                if (_running is null)
+                {
+                    using var fill = new SolidBrush(Theme.Accent);
+                    g.FillPath(fill, pillPath);
+                }
+                else
+                {
+                    using var outline = new Pen(Theme.Accent, LogicalToDeviceUnits(1));
+                    g.DrawPath(outline, pillPath);
+                }
             }
 
-            TextRenderer.DrawText(g, _badge, Theme.Small, pill, Theme.OnAccent,
+            TextRenderer.DrawText(g, pillText, Theme.Small, pill, _running is null ? Theme.OnAccent : Theme.Text,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             right = pill.Left - LogicalToDeviceUnits(6);
         }

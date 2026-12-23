@@ -11,6 +11,7 @@ internal sealed class ReviewView : UserControl, IShortcutPage
     private const int ThumbLogical = 88;
     private const string CheckColumn = "Check";
     private const string ThumbColumn = "Thumb";
+    private const string KeptColumn = "Kept";
 
     private readonly AppSettings _settings;
     private readonly Action _save;
@@ -101,7 +102,17 @@ internal sealed class ReviewView : UserControl, IShortcutPage
         root.Controls.Add(_filters);
 
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = CheckColumn, HeaderText = "", Width = 36, Resizable = DataGridViewTriState.False });
-        _grid.Columns.Add(new DataGridViewImageColumn { Name = ThumbColumn, HeaderText = "", ImageLayout = DataGridViewImageCellLayout.Zoom, ReadOnly = true, Resizable = DataGridViewTriState.False });
+        _grid.Columns.Add(new DataGridViewImageColumn { Name = ThumbColumn, HeaderText = "This file", ImageLayout = DataGridViewImageCellLayout.Zoom, ReadOnly = true, Resizable = DataGridViewTriState.False });
+        // The file it is a copy of (_similar, _duplicates), when it is still there, to decide without opening either.
+        _grid.Columns.Add(new DataGridViewImageColumn
+        {
+            Name = KeptColumn,
+            HeaderText = "Copy of",
+            ImageLayout = DataGridViewImageCellLayout.Zoom,
+            ReadOnly = true,
+            Resizable = DataGridViewTriState.False,
+            DefaultCellStyle = new DataGridViewCellStyle { NullValue = null }, // empty, not the "missing image" cross
+        });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "File", HeaderText = "File", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 32 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Folder", HeaderText = "Folder", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Why", HeaderText = "Why", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 });
@@ -119,7 +130,9 @@ internal sealed class ReviewView : UserControl, IShortcutPage
             }
         };
         _grid.CellValueChanged += (_, _) => UpdateChecked();
-        FileMenu.Attach(_grid, row => (_grid.Rows[row].Tag as ReviewRow)?.Item.Path);
+        FileMenu.Attach(_grid, (row, column) => _grid.Rows[row].Tag is not ReviewRow r ? null
+            : column >= 0 && _grid.Columns[column].Name == KeptColumn ? r.Kept // the original's own menu
+            : r.Item.Path);
 
         var gridHeader = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(8, 4, 0, 4) };
         gridHeader.Controls.AddRange([_checkAll, _uncheckAll]);
@@ -265,7 +278,7 @@ internal sealed class ReviewView : UserControl, IShortcutPage
         {
             bool byMonth = _settings.GroupByMonth;
             List<ReviewRow> Read(IEnumerable<string> sides) =>
-                [.. ReviewFolders.FindIn(sides).Select(i => new ReviewRow(i, Describe(i, byMonth)))];
+                [.. ReviewFolders.FindIn(sides).Select(i => new ReviewRow(i, Describe(i, byMonth), i.Kept is { } k && File.Exists(k) ? k : null))];
 
             _root = folder;
             FolderIndex? known = LibraryIndex.Known(folder);
@@ -320,6 +333,8 @@ internal sealed class ReviewView : UserControl, IShortcutPage
         _thumbnails.Clear();
         int thumb = LogicalToDeviceUnits(ThumbLogical);
         _grid.Columns[ThumbColumn]!.Width = thumb + 8;
+        _grid.Columns[KeptColumn]!.Width = thumb + 8;
+        _grid.Columns[KeptColumn]!.Visible = _rows.Any(r => r.Kept is not null);
         _grid.RowTemplate.Height = thumb + 8;
 
         _filters.Controls.Clear();
@@ -389,11 +404,22 @@ internal sealed class ReviewView : UserControl, IShortcutPage
 
     private void OnCellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
     {
-        if (e.RowIndex >= 0 && _thumbnails is not null && _grid.Columns[e.ColumnIndex].Name == ThumbColumn &&
-            _grid.Rows[e.RowIndex].Tag is ReviewRow row)
+        if (e.RowIndex < 0 || _thumbnails is null || _grid.Rows[e.RowIndex].Tag is not ReviewRow row)
         {
-            e.Value = _thumbnails.Get(row.Item.Path, row.Item.IsVideo); // only for rows shown, so a long list opens at once
-            e.FormattingApplied = true;
+            return;
+        }
+
+        // Asked for only for rows shown, so a long list opens at once.
+        switch (_grid.Columns[e.ColumnIndex].Name)
+        {
+            case ThumbColumn:
+                e.Value = _thumbnails.Get(row.Item.Path, row.Item.IsVideo);
+                e.FormattingApplied = true;
+                break;
+            case KeptColumn:
+                e.Value = row.Kept is { } kept ? _thumbnails.Get(kept, VideoCompressor.IsVideo(kept)) : null;
+                e.FormattingApplied = true;
+                break;
         }
     }
 
@@ -525,5 +551,6 @@ internal sealed class ReviewView : UserControl, IShortcutPage
     }
 
     /// <summary>A file and where Back would put it ("not known" when it cannot be told).</summary>
-    private sealed record ReviewRow(ReviewItem Item, string Target);
+    /// <summary>A file, where Back would put it ("not known" when it cannot be told) and the original it copies, if there.</summary>
+    private sealed record ReviewRow(ReviewItem Item, string Target, string? Kept);
 }

@@ -78,4 +78,12 @@ public class ReportTextTests
 
         Assert.Equal((@"D:\p\_originals\v.mp4", @"D:\p\v.mp4"), (both.Path, both.Other));
     }
+    [Theory]
+    [InlineData(0.615, "61%")]
+    [InlineData(0.999, "99%")]
+    [InlineData(1, "100%")]
+    [InlineData(-1, "0%")]
+    [InlineData(double.NaN, "0%")]
+    public void The_menu_shows_how_far_an_operation_is(double fraction, string expected) =>
+        Assert.Equal(expected, Wording.Percent(fraction));
 }

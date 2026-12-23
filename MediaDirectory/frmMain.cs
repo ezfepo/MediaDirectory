@@ -36,6 +36,7 @@ internal sealed class frmMain : Form
     private readonly ActivityView _activity;
     private readonly SettingsView _settingsView;
     private readonly Taskbar _taskbar;
+    private NavButton? _runningButton;
     private readonly OperationGate _gate;
     private string _current = "";
 
@@ -62,11 +63,22 @@ internal sealed class frmMain : Form
         gate.LockUnavailable += (_, problem) => MessageBox.Show(this, problem, "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         // The taskbar button shows how far an operation is, and the side menu where one ended out of sight.
         _taskbar = new Taskbar(this);
-        gate.Started += (_, _) => _taskbar.Started();
-        gate.ProgressChanged += (_, fraction) => _taskbar.Progress(fraction);
+        gate.Started += (_, page) =>
+        {
+            _taskbar.Started();
+            _runningButton = _sections.FirstOrDefault(s => s.Button.Text == page).Button;
+            _runningButton?.Running = "…"; // the side menu shows where something runs, from any section
+        };
+        gate.ProgressChanged += (_, fraction) =>
+        {
+            _taskbar.Progress(fraction);
+            _runningButton?.Running = Wording.Percent(fraction);
+        };
         gate.Ended += (_, ended) =>
         {
             _taskbar.Ended(ended.Failed);
+            _runningButton?.Running = null;
+            _runningButton = null;
             if (_sections.FirstOrDefault(s => s.Button.Text == ended.Page) is { Button: { } button } section && section.Key != _current)
             {
                 button.Dot = true;
@@ -273,6 +285,7 @@ internal sealed class frmMain : Form
     }
 
     private void Save() => _settings.Save(AppSettings.DefaultPath);
+
 
     /// <summary>The shortcut of each button that has one, in its tooltip, so they can be found.</summary>
     private void ShowShortcuts(Control root)

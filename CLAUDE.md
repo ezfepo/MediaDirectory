@@ -40,13 +40,13 @@ earliest). It does not recurse into subdirectories.
   Enter only starts a search), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
   scan with progress → tiles per group that filter the list, checked totals and disk space → compress with progress,
   time left and Cancel, the PC kept awake → result on the page with Try again for the ones not done),
-  `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why
-  and where Back would put it; Back to day folder, Keep here, Move to Recycle Bin, Open in Explorer, all equal buttons),
+  `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why,
+  the thumbnail of the file it copies when that is still there (Copy of), and where Back would put it; Back to day folder, Keep here, Move to Recycle Bin, Open in Explorer, all equal buttons),
   `ActivityView` (Activity log: one line per run, newest first, its files beside it, Find a file across every log; reads only),
   `ThumbnailLoader` (background thumbnails, reusable), `SettingsView` (with an About card: `AboutInfo`), `Taskbar` (the window's
   taskbar progress and flash, fed by `OperationGate`'s Started/ProgressChanged/Ended events, which the pages feed with `Report`
-  and `ReportFailure`), `NavButton` (a count badge, used for the files waiting for review, and a dot where an operation ended
-  out of sight) and `IShortcutPage` (Ctrl+F, F5, Esc per page; Ctrl+1..6 switch pages). A Windows contrast theme overrides
+  and `ReportFailure`), `NavButton` (a count badge, used for the files waiting for review, a running percentage where an operation runs,
+  and a dot where one ended out of sight) and `IShortcutPage` (Ctrl+F, F5, Esc per page; Ctrl+1..6 switch pages). A Windows contrast theme overrides
   Appearance: `Palette.HighContrast` builds the palette from the system colours, shading repeated ones apart (`Palette.Unique`). Sizes are written at 96 DPI and scaled by the main window
   (`AutoScaleMode.Dpi`), so pages are created in its constructor; auto-sized buttons must use `GrowAndShrink`.
 - `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
