@@ -58,7 +58,8 @@ internal sealed class NearDuplicatesView : UserControl
     private readonly LinkLabel _showAll = ResultLink("All");
     private readonly LinkLabel _showPictures = ResultLink("Pictures");
     private readonly LinkLabel _showVideos = ResultLink("Videos");
-    private readonly LinkLabel _openReport = ResultLink("Open the report");
+    private readonly LinkLabel _openPictureReport = ResultLink(NearDuplicateSearch.ReportLinkText(SimilarFinder.ReportFileName));
+    private readonly LinkLabel _openVideoReport = ResultLink(NearDuplicateSearch.ReportLinkText(VideoSimilarity.ReportFileName));
     private readonly LinkLabel _openSimilar = ResultLink($"Open {SimilarFinder.SimilarFolder}");
     private readonly LinkLabel _openLog = ResultLink("Open the move log");
     private readonly Card _listCard = new() { AutoSize = false, Dock = DockStyle.Fill, Padding = new Padding(4) };
@@ -100,12 +101,12 @@ internal sealed class NearDuplicatesView : UserControl
     private readonly FolderBrowserDialog _dialog = new();
 
     private ThumbnailLoader? _thumbnails;
+    private readonly ContextMenuStrip _pictureMenu = new();
     private CancellationTokenSource? _cancellation;
     private bool _moving;
     private bool _loading;
     private bool? _ffmpegFound;
     private string _root = "";
-    private IReadOnlyList<string> _reports = [];
     private NearDuplicateMedia _searched;
     private Stopwatch? _stageClock;
     private ScanStage? _stage;
@@ -192,7 +193,8 @@ internal sealed class NearDuplicatesView : UserControl
         _showAll.LinkClicked += (_, _) => Filter(null);
         _showPictures.LinkClicked += (_, _) => Filter(false);
         _showVideos.LinkClicked += (_, _) => Filter(true);
-        _openReport.LinkClicked += (_, _) => OpenReports();
+        _openPictureReport.LinkClicked += (_, _) => OpenReport(_openPictureReport);
+        _openVideoReport.LinkClicked += (_, _) => OpenReport(_openVideoReport);
         _openSimilar.LinkClicked += (_, _) => OpenWithShell(Path.Combine(_root, SimilarFinder.SimilarFolder));
         _openLog.LinkClicked += (_, _) => OpenWithShell(Path.Combine(_root, SimilarFinder.LogFileName));
         VisibleChanged += async (_, _) =>
@@ -304,7 +306,7 @@ internal sealed class NearDuplicatesView : UserControl
         var summary = new Card();
         summary.AddRow(_resultTitle);
         summary.AddRow(_resultNotes);
-        _resultLinks.Controls.AddRange([_showLabel, _showAll, _showPictures, _showVideos, _openReport, _openSimilar, _openLog]);
+        _resultLinks.Controls.AddRange([_showLabel, _showAll, _showPictures, _showVideos, _openPictureReport, _openVideoReport, _openSimilar, _openLog]);
         summary.AddRow(_resultLinks);
         _results.Controls.Add(summary, 0, 0);
 
@@ -314,7 +316,7 @@ internal sealed class NearDuplicatesView : UserControl
         _grid.Columns.Add(new DataGridViewTextBoxColumn
         {
             Name = DetailsColumn,
-            HeaderText = "Details (double-click a picture to open it)",
+            HeaderText = "Details (right-click a picture for more)",
             AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
             ReadOnly = true,
             DefaultCellStyle = new DataGridViewCellStyle
@@ -331,6 +333,7 @@ internal sealed class NearDuplicatesView : UserControl
         _grid.DefaultCellStyle.SelectionForeColor = Theme.Text;
         _grid.CellFormatting += OnCellFormatting;
         _grid.CellDoubleClick += OnCellDoubleClick;
+        _grid.CellMouseDown += OnCellMouseDown;
         _grid.CurrentCellDirtyStateChanged += (_, _) =>
         {
             if (_grid.IsCurrentCellDirty)
@@ -591,8 +594,9 @@ internal sealed class NearDuplicatesView : UserControl
         _showPictures.Text = $"Pictures ({result.PictureCopies})";
         _showVideos.Text = $"Videos ({result.VideoCopies})";
         _showLabel.Visible = _showAll.Visible = _showPictures.Visible = _showVideos.Visible = mixed;
-        _reports = result.Reports;
-        _openReport.Visible = _reports.Count > 0;
+        // One link per list, named after what it lists: a single "report" link opened both files.
+        ShowReportLink(_openPictureReport, result.Reports.FirstOrDefault(r => !NearDuplicateSearch.IsVideoReport(r)));
+        ShowReportLink(_openVideoReport, result.Reports.FirstOrDefault(NearDuplicateSearch.IsVideoReport));
         _openSimilar.Visible = _openLog.Visible = false;
         _listCard.Visible = result.Candidates.Count > 0;
         _resultLinks.Visible = mixed || result.Reports.Count > 0;
@@ -661,6 +665,26 @@ internal sealed class NearDuplicatesView : UserControl
         {
             OpenWithShell(path);
         }
+    }
+
+    /// <summary>Right-click on a picture: open it, show it in its folder, copy its path.</summary>
+    private void OnCellMouseDown(object? sender, DataGridViewCellMouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Right || e.RowIndex < 0 || e.ColumnIndex < 0 || _grid.Rows[e.RowIndex].Tag is not SimilarCandidate c)
+        {
+            return;
+        }
+
+        string column = _grid.Columns[e.ColumnIndex].Name;
+        string? path = column == KeptColumn ? c.KeeperPath : column == CopyColumn ? c.CopyPath : null;
+        if (path is null)
+        {
+            return;
+        }
+
+        _pictureMenu.Items.Clear();
+        FileMenu.FillFile(_pictureMenu, path, c.IsVideo ? "Play video" : "Open picture");
+        _pictureMenu.Show(Cursor.Position);
     }
 
     private void SetShownChecked(bool value)
@@ -760,14 +784,17 @@ internal sealed class NearDuplicatesView : UserControl
         _move.Enabled = !moving;
     }
 
-    private void OpenReports()
+    private static void ShowReportLink(LinkLabel link, string? path)
     {
-        foreach (string path in _reports)
+        link.Visible = path is not null;
+        link.Tag = path;
+    }
+
+    private void OpenReport(LinkLabel link)
+    {
+        if (link.Tag is string path && File.Exists(path))
         {
-            if (File.Exists(path))
-            {
-                OpenWithShell(path);
-            }
+            OpenWithShell(path);
         }
     }
 

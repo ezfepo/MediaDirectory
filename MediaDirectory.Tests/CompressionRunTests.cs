@@ -19,6 +19,15 @@ public class CompressionRunTests
     private static VideoInfo Info(string path, long size, VideoState state = VideoState.Candidate, double seconds = 10) =>
         new(path, size, 1920, 1080, seconds, 30, 30, "aac", 6000, 1000, state, "h264");
 
+    [Theory]
+    [InlineData("Candidate", true)]
+    [InlineData("Convert", true)]
+    [InlineData("AlreadySmall", false)]
+    [InlineData("Hdr", false)]
+    [InlineData("Unreadable", false)]
+    public void Only_videos_compress_would_do_something_with_can_be_checked(string state, bool checkable) =>
+        Assert.Equal(checkable, Info("a.mp4", 1000, Enum.Parse<VideoState>(state)).CanProcess);
+
     [Fact]
     public async Task A_video_that_fails_is_left_alone_and_the_run_goes_on()
     {

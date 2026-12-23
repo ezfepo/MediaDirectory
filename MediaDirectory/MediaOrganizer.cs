@@ -575,17 +575,23 @@ internal static partial class MediaOrganizer
         }
     }
 
-    /// <summary>The decisions of a run (usually a preview) as CSV, in the separators of the run log.</summary>
+    /// <summary>
+    /// The decisions of a run (usually a preview) as CSV with commas, as Excel opens it in columns; a value with a comma,
+    /// a quote or a line break is quoted.
+    /// </summary>
     public static string MovesCsv(IEnumerable<SortMove> moves)
     {
-        var text = new StringBuilder("file;destination;reason").AppendLine();
+        var text = new StringBuilder("file,destination,reason").AppendLine();
         foreach (SortMove move in moves)
         {
-            text.AppendLine(string.Join(';', Csv(move.FileName), Csv(move.Destination), Csv(move.Reason)));
+            text.AppendLine(string.Join(',', CommaCsv(move.FileName), CommaCsv(move.Destination), CommaCsv(move.Reason)));
         }
 
         return text.ToString();
     }
+
+    private static string CommaCsv(string value) =>
+        value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
 
     // Earliest of file timestamps, EXIF date and WhatsApp-style filename date. Intentional: any single
     // signal can be wrong on its own (see CLAUDE.md). Dates before 2000 are ignored (blank 1980 file

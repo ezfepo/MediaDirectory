@@ -30,7 +30,7 @@ earliest). It does not recurse into subdirectories.
   only ever starts a read-only step (sort excepted), never a move.
 - `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `ThinProgressBar`,
   `SortView` (choose → sorting with progress, counts per destination and the last moves, Cancel → result with links to
-  the folders and the run log; a preview shows the decisions in a list filtered by the tiles, with Save the list and
+  the folders and the run log; a preview shows the decisions in a list filtered by the tiles (as tall as the window allows), with Save the list (CSV with commas) and
   Sort these files, and Enter never starts moving after a preview), `NearDuplicatesView` (folder, Pictures/Videos/Both and how
   close → search with progress and Cancel → every copy next to its keeper, ticked, filtered by kind, Move checked copies;
   Enter only starts a search), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
@@ -76,8 +76,9 @@ earliest). It does not recurse into subdirectories.
   on, Cancel stops the video in hand and keeps its original), reports a `CompressProgress` and writes
   `_mediadirectory-compression.csv` (to "… (2).csv" while that is locked).
 - `FfmpegInstaller.cs` — offers to install `ffmpeg` through winget when it is missing.
-- `GridFilterRow.cs`, `VideoMenu.cs` — per-column filters (plus an `Extra` condition the tiles set) and the right-click
-  menu of the compression list.
+- `GridFilterRow.cs`, `FileMenu.cs` — per-column filters (plus an `Extra` condition the tiles set) and the right-click
+  menus (open, show in folder, copy path; play/compare for compressed videos) of the preview list, the near-duplicate
+  pictures and the compression list. In the compression list only videos Compress would act on (`VideoInfo.CanProcess`) have a box.
 - `SimilarFinder.cs` + `SimilarityRules.cs` + `ImageHash.cs` + `NearDuplicateSearch.cs` — the Near duplicates page and headless `--similar [--move-similar]`.
   `NearDuplicateSearch` runs pictures, videos or both (videos are skipped without ffmpeg, through the `VideoToolAvailable` seam),
   reports a `ScanProgress` (stage, done/total) and writes the reports; it never moves anything.
@@ -109,7 +110,7 @@ earliest). It does not recurse into subdirectories.
 - `MediaDirectory.Tests/` — xUnit tests (`net10.0-windows10.0.19041.0`) for the pipeline, duplicates, hash cache,
   suspicion rules, metadata, video helpers and the headless mode. `TestFiles.cs` builds throwaway folders and tiny JPEGs
   with EXIF. The app project exposes its internals to it (`InternalsVisibleTo`).
-- `coverage.runsettings` — coverage config (views, WinRT classifier and `GridFilterRow`/`VideoMenu` are left out).
+- `coverage.runsettings` — coverage config (views, WinRT classifier and `GridFilterRow`/`FileMenu` are left out).
 - `.github/workflows/ci.yml` — builds in Release and runs the tests with coverage on `windows-latest`.
 
 ## Claude Code setup (`.claude/`)

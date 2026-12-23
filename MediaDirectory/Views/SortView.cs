@@ -56,10 +56,11 @@ internal sealed class SortView : UserControl
     private readonly Card _listCard = new();
     private readonly Label _listTitle = new() { AutoSize = true, Font = Theme.Strong, Anchor = AnchorStyles.Left };
     private readonly LinkLabel _showAll = new() { Text = "Show all", AutoSize = true, Anchor = AnchorStyles.Right };
+    private readonly Panel _body = new() { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
     private readonly DataGridView _list = new()
     {
         Dock = DockStyle.Top,
-        Height = 320,
+        Height = 320, // until FitList gives it the height left in the window
         ReadOnly = true,
         AllowUserToAddRows = false,
         AllowUserToDeleteRows = false,
@@ -119,11 +120,13 @@ internal sealed class SortView : UserControl
 
         BuildSetup();
         BuildRun();
-        var body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
         _setup.Dock = _run.Dock = DockStyle.Top;
-        body.Controls.Add(_run);
-        body.Controls.Add(_setup);
-        root.Controls.Add(body);
+        _body.Controls.Add(_run);
+        _body.Controls.Add(_setup);
+        root.Controls.Add(_body);
+        // The list takes the height the window leaves it, so making the window taller shows more files.
+        _body.Resize += (_, _) => FitList();
+        _listCard.LocationChanged += (_, _) => FitList();
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -285,8 +288,27 @@ internal sealed class SortView : UserControl
         _list.DefaultCellStyle.SelectionForeColor = Theme.Text;
         _list.Columns[0].DefaultCellStyle.Font = Theme.Mono;
         _list.AccessibleName = "Where each file would go";
+        // The files are still in the folder during a preview: they can be opened or shown in Explorer.
+        FileMenu.AttachFiles(_list, row => _list.Rows[row].Tag as string);
         _listCard.AddRow(_list);
         _run.Controls.Add(_listCard);
+    }
+
+    /// <summary>Gives the list the height left under it in the page, never less than about 4 rows.</summary>
+    private void FitList()
+    {
+        if (!_run.Visible || !_listCard.Visible)
+        {
+            return;
+        }
+
+        int listTop = _run.Top - _body.AutoScrollPosition.Y + _listCard.Top + _list.Top;
+        int below = _listCard.Padding.Bottom + _listCard.Margin.Bottom;
+        int height = Math.Max(LogicalToDeviceUnits(130), _body.ClientSize.Height - listTop - below - 1);
+        if (_list.Height != height)
+        {
+            _list.Height = height;
+        }
     }
 
     private static TableLayoutPanel Stack()
@@ -512,6 +534,7 @@ internal sealed class SortView : UserControl
         _recentCard.Visible = false;
         _listCard.Visible = summary.Moves.Count > 0;
         ShowList(null);
+        BeginInvoke(FitList); // once the tiles and notes above it have their final height
         _intro.Text = $"Preview of {_options?.Directory}.";
         _status.Text = "";
         ShowButtons(_back, _saveList, _sortThese);
@@ -528,10 +551,11 @@ internal sealed class SortView : UserControl
         }
 
         List<SortMove> moves = [.. _preview.Moves.Where(m => kind is null || m.Kind == kind)];
+        string folder = _options?.Directory ?? "";
         _list.Rows.Clear();
         _list.Rows.AddRange([.. moves.Select(m =>
         {
-            var row = new DataGridViewRow();
+            var row = new DataGridViewRow { Tag = Path.Combine(folder, m.FileName) };
             row.CreateCells(_list, m.FileName, m.Destination, m.Reason);
             return row;
         })]);

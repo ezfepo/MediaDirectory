@@ -39,6 +39,14 @@ internal static class NearDuplicateSearch
 
     public static bool IncludesVideos(NearDuplicateMedia media) => media != NearDuplicateMedia.Pictures;
 
+    /// <summary>Whether a report lists video copies (otherwise picture copies).</summary>
+    public static bool IsVideoReport(string path) =>
+        string.Equals(Path.GetFileName(path), VideoSimilarity.ReportFileName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The link that opens a report, named after what it lists.</summary>
+    public static string ReportLinkText(string path) =>
+        IsVideoReport(path) ? "Video copies list (CSV)" : "Picture copies list (CSV)";
+
     public static async Task<NearDuplicateResult> RunAsync(NearDuplicateRequest request, IProgress<ScanProgress>? progress,
         CancellationToken token = default)
     {

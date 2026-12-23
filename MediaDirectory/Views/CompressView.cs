@@ -351,14 +351,30 @@ internal sealed class CompressView : UserControl
             }
         };
         _grid.CellValueChanged += (_, _) => UpdateTotals();
+        // Videos Compress would do nothing with ("already small", HDR, unreadable, done) have no box to check.
+        _grid.CellBeginEdit += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == Checked && !CanProcess(VideoAt(e.RowIndex)))
+            {
+                e.Cancel = true;
+            }
+        };
+        _grid.CellPainting += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == Checked && !CanProcess(VideoAt(e.RowIndex)))
+            {
+                e.PaintBackground(e.CellBounds, (e.State & DataGridViewElementStates.Selected) != 0);
+                e.Handled = true;
+            }
+        };
         _grid.CellDoubleClick += (_, e) =>
         {
             if (e.RowIndex >= 0)
             {
-                VideoMenu.Play(VideoAt(e.RowIndex).Path);
+                FileMenu.Open(VideoAt(e.RowIndex).Path);
             }
         };
-        VideoMenu.Attach(_grid, row => VideoAt(row).Path, menu =>
+        FileMenu.Attach(_grid, row => VideoAt(row).Path, menu =>
         {
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Check selected rows", null, (_, _) => CheckSelected()).Enabled = !IsBusy;
@@ -676,7 +692,7 @@ internal sealed class CompressView : UserControl
         UpdateTotals();
     }
 
-    private static bool CanProcess(VideoInfo video) => video.State is VideoState.Candidate or VideoState.Convert;
+    private static bool CanProcess(VideoInfo video) => video.CanProcess;
 
     /// <summary>The checked videos the filters show: hidden ones are never compressed.</summary>
     private List<VideoInfo> CheckedVideos() =>

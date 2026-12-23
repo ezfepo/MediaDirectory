@@ -191,17 +191,27 @@ public class SortProgressTests
     }
 
     [Fact]
-    public void Moves_are_written_as_csv_with_the_log_separators()
+    public void Moves_are_written_as_csv_with_commas_and_only_values_that_need_it_quoted()
     {
         string csv = MediaOrganizer.MovesCsv(
         [
-            new SortMove("a.jpg", "2020-05-05", SortDestination.DayFolder, "earliest date"),
-            new SortMove("b;c.jpg", "_review", SortDestination.Review, "no EXIF; \"low\" resolution"),
+            new SortMove("a.jpg", "2020-05-05", SortDestination.DayFolder, "earliest date; faces: 1"),
+            new SortMove("b,c.jpg", "_review", SortDestination.Review, "no EXIF, \"low\" resolution"),
         ]);
 
         Assert.Equal(
-            ["file;destination;reason", "a.jpg;2020-05-05;earliest date", "\"b;c.jpg\";_review;\"no EXIF; \"\"low\"\" resolution\""],
+            ["file,destination,reason", "a.jpg,2020-05-05,earliest date; faces: 1", "\"b,c.jpg\",_review,\"no EXIF, \"\"low\"\" resolution\""],
             csv.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Theory]
+    [InlineData(@"D:\x\_similar-videos-report.csv", true, "Video copies list (CSV)")]
+    [InlineData(@"D:\x\_SIMILAR-VIDEOS-REPORT.CSV", true, "Video copies list (CSV)")]
+    [InlineData(@"D:\x\_similar-report.csv", false, "Picture copies list (CSV)")]
+    public void Each_near_duplicate_report_has_its_own_link(string path, bool video, string text)
+    {
+        Assert.Equal(video, NearDuplicateSearch.IsVideoReport(path));
+        Assert.Equal(text, NearDuplicateSearch.ReportLinkText(path));
     }
 
     [Fact]

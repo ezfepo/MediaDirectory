@@ -38,6 +38,7 @@ internal static class SimilarFinder
     public const string SimilarFolder = "_similar";
     public const string LogFileName = "_similar-log.csv";
     public const string CacheFileName = "_similarity-cache.tsv";
+    public const string ReportFileName = "_similar-report.csv";
 
     /// <summary>First line of the cache; a cache made by another version of the hash is ignored and rebuilt.</summary>
     internal static readonly string CacheHeader = $"#mediadirectory-similarity v{ImageHash.Version}";
@@ -254,7 +255,7 @@ internal static class SimilarFinder
     /// <summary>Report of the matches that were found, for the dry run (nothing is moved).</summary>
     public static string WriteReport(string root, IEnumerable<SimilarMatch> matches)
     {
-        string path = Path.Combine(root, "_similar-report.csv");
+        string path = Path.Combine(root, ReportFileName);
         var sb = new StringBuilder("\uFEFFkept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions\r\n");
         foreach (SimilarMatch m in matches)
         {

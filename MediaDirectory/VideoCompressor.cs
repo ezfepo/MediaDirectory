@@ -34,6 +34,12 @@ internal sealed record VideoInfo(
     public double Mbps => Seconds > 0 ? Size * 8 / Seconds / 1_000_000 : 0;
 
     public long EstimatedSaving => State == VideoState.Candidate ? Size - EstimatedSize : 0;
+
+    /// <summary>
+    /// Whether Compress would do something with it (compress or convert to MP4); the others ("already small", HDR,
+    /// unreadable, done) cannot be checked in the list.
+    /// </summary>
+    public bool CanProcess => State is VideoState.Candidate or VideoState.Convert;
 }
 
 /// <summary>
