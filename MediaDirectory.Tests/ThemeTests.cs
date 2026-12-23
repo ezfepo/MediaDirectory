@@ -79,4 +79,41 @@ public class ThemeTests
         File.WriteAllText(path, """{ "Appearance": 7 }""");
         Assert.Equal(Appearance.System, AppSettings.Load(path).Appearance);
     }
+    [Fact]
+    public void A_windows_contrast_theme_gives_its_own_colours_with_every_role_still_apart()
+    {
+        // "Night sky": black window, white text, a yellow-green highlight, a cyan link.
+        var night = new Dictionary<KnownColor, Color>
+        {
+            [KnownColor.Window] = Color.FromArgb(0, 0, 0),
+            [KnownColor.WindowText] = Color.FromArgb(255, 255, 255),
+            [KnownColor.Highlight] = Color.FromArgb(26, 235, 255),
+            [KnownColor.HighlightText] = Color.FromArgb(0, 0, 0),
+            [KnownColor.GrayText] = Color.FromArgb(63, 242, 63),
+            [KnownColor.HotTrack] = Color.FromArgb(255, 255, 0),
+        };
+
+        Palette p = Palette.HighContrast(k => night[k]);
+
+        Assert.Equal(Color.FromArgb(255, 255, 255), p.Text);
+        Assert.Equal(Color.FromArgb(0, 0, 0), p.NavBackground);
+        Assert.Equal(Color.FromArgb(26, 235, 255), p.Accent);
+        Assert.Equal(Color.FromArgb(255, 255, 0), p.Link);
+        Assert.Equal(p.Backgrounds.Count, p.Backgrounds.Select(c => c.ToArgb()).Distinct().Count());
+        Assert.Equal(p.Texts.Count, p.Texts.Select(c => c.ToArgb()).Distinct().Count());
+        Assert.All(p.Backgrounds.Skip(2).Where(c => c.R < 20), c => Assert.True(c.R <= 10)); // the shades stay near black
+        Assert.True(Palette.Contrast(p.Muted, p.Card) > 15);
+    }
+
+    [Fact]
+    public void Colours_that_repeat_are_moved_apart_by_a_shade()
+    {
+        Color[] same = [.. Enumerable.Repeat(Color.FromArgb(255, 255, 255), 6)];
+
+        Color[] unique = Palette.Unique(same);
+
+        Assert.Equal(6, unique.Select(c => c.ToArgb()).Distinct().Count());
+        Assert.Equal(Color.FromArgb(255, 255, 255).ToArgb(), unique[0].ToArgb());
+        Assert.All(unique, c => Assert.True(c.R >= 250));
+    }
 }

@@ -18,6 +18,15 @@ internal sealed class SettingsView : UserControl
     private readonly CheckBox _fast = new() { Text = "Fast mode (quicker, slightly lower quality)", AutoSize = true };
     private readonly Label _ffmpeg = new() { AutoSize = true, Font = Theme.Small, Margin = new Padding(0, 6, 12, 0) };
     private readonly LinkLabel _checkFfmpeg = new() { Text = "Check again", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+    private readonly Label _contrastNote = new()
+    {
+        Text = "A Windows contrast theme is on, so its colours are used (Settings › Accessibility › Contrast themes).",
+        AutoSize = true,
+        Font = Theme.Small,
+        ForeColor = Theme.Warning,
+        Visible = false,
+        Margin = new Padding(0, 4, 0, 0),
+    };
     private readonly ComboBox _appearance = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160, Anchor = AnchorStyles.Right };
     private readonly FolderBrowserDialog _dialog = new();
     private bool _loading;
@@ -57,6 +66,7 @@ internal sealed class SettingsView : UserControl
         _appearance.Items.AddRange(["Same as Windows", "Light", "Dark"]); // in the order of Appearance
         look.AddRow(Row(new Label { Text = "Mode", AutoSize = true, Anchor = AnchorStyles.Left }, _appearance));
         look.AddRow(Theme.MutedLabel("Same as Windows follows Settings › Personalization › Colors, also when it changes.", Theme.Small));
+        look.AddRow(_contrastNote);
         left.Controls.Add(look);
 
         var sorting = new Card();
@@ -142,6 +152,7 @@ internal sealed class SettingsView : UserControl
         _mbps.Value = (decimal)_settings.VideoTargetMbps;
         _fast.Checked = _settings.VideoFastMode;
         _appearance.SelectedIndex = (int)_settings.Appearance;
+        _contrastNote.Visible = Theme.HighContrast;
         _loading = false;
     }
 

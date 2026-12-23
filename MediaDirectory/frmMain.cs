@@ -207,9 +207,14 @@ internal sealed class frmMain : Form
 
     private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
     {
-        if (e.Category == UserPreferenceCategory.General && _settings.Appearance == Appearance.System && IsHandleCreated)
+        // App mode (General) and contrast themes (Accessibility, Color); Switch does nothing when the look stays the same.
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Accessibility or UserPreferenceCategory.Color && IsHandleCreated)
         {
-            BeginInvoke(() => Theme.Switch(this, Appearance.System)); // raised on another thread
+            BeginInvoke(() =>
+            {
+                Theme.Switch(this, _settings.Appearance); // raised on another thread
+                _settingsView.LoadValues(); // its note on contrast themes
+            });
         }
     }
 
