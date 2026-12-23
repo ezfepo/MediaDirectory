@@ -289,7 +289,7 @@ internal sealed class SortView : UserControl
         _list.Columns[0].DefaultCellStyle.Font = Theme.Mono;
         _list.AccessibleName = "Where each file would go";
         // The files are still in the folder during a preview: they can be opened or shown in Explorer.
-        FileMenu.AttachFiles(_list, row => _list.Rows[row].Tag as string);
+        FileMenu.Attach(_list, row => _list.Rows[row].Tag as string);
         _listCard.AddRow(_list);
         _run.Controls.Add(_listCard);
     }

@@ -367,14 +367,7 @@ internal sealed class CompressView : UserControl
                 e.Handled = true;
             }
         };
-        _grid.CellDoubleClick += (_, e) =>
-        {
-            if (e.RowIndex >= 0)
-            {
-                FileMenu.Open(VideoAt(e.RowIndex).Path);
-            }
-        };
-        FileMenu.Attach(_grid, row => VideoAt(row).Path, menu =>
+        FileMenu.Attach(_grid, row => VideoAt(row).Path, menu => // double-click plays the video
         {
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Check selected rows", null, (_, _) => CheckSelected()).Enabled = !IsBusy;

@@ -682,8 +682,7 @@ internal sealed class NearDuplicatesView : UserControl
             return;
         }
 
-        _pictureMenu.Items.Clear();
-        FileMenu.FillFile(_pictureMenu, path, c.IsVideo ? "Play video" : "Open picture");
+        FileMenu.Fill(_pictureMenu, path);
         _pictureMenu.Show(Cursor.Position);
     }
 
