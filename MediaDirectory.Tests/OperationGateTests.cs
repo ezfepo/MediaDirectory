@@ -281,4 +281,48 @@ public sealed class OperationGateTests : IDisposable
             File.SetAttributes(LockPath, FileAttributes.Normal);
         }
     }
+    [Fact]
+    public void An_operation_tells_when_it_starts_how_far_it_is_and_how_it_ended()
+    {
+        var gate = new OperationGate(LockPath);
+        List<string> told = [];
+        gate.Started += (_, page) => told.Add($"started {page}");
+        gate.ProgressChanged += (_, fraction) => told.Add($"at {fraction}");
+        gate.Ended += (_, ended) => told.Add($"ended {ended.Page} failed={ended.Failed}");
+
+        gate.Report(0.5); // nothing runs: nothing told
+        using (gate.TryStart("A sort", "Sort new files"))
+        {
+            gate.Report(0.25);
+            gate.Report(7); // pulled into 0..1
+            gate.Report(double.NaN); // ignored
+        }
+
+        using (gate.TryStart("A video compression", "Compress videos"))
+        {
+            gate.ReportFailure();
+        }
+
+        Assert.Equal(
+            ["started Sort new files", "at 0.25", "at 1", "ended Sort new files failed=False",
+             "started Compress videos", "ended Compress videos failed=True"],
+            told);
+    }
+
+    [Fact]
+    public void A_refused_or_unannounced_turn_tells_no_start_and_no_end()
+    {
+        var gate = new OperationGate(LockPath, knownProblem: "the lock is in the temporary folder");
+        int started = 0;
+        int ended = 0;
+        gate.Started += (_, _) => started++;
+        gate.Ended += (_, _) => ended++;
+        gate.LockUnavailable += (_, _) => throw new ObjectDisposedException("frmMain");
+
+        Assert.Throws<ObjectDisposedException>(() => gate.TryStart("A sort", "Sort new files"));
+        Assert.Throws<ObjectDisposedException>(() => gate.TryStart("A sort", "Sort new files")); // said again, fails again
+
+        Assert.Equal((0, 0), (started, ended));
+        Assert.Null(gate.Running); // and the turn was given back each time
+    }
 }

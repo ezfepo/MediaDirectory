@@ -35,6 +35,8 @@ internal sealed class frmMain : Form
     private readonly ReviewView _review;
     private readonly ActivityView _activity;
     private readonly SettingsView _settingsView;
+    private readonly Taskbar _taskbar;
+    private readonly OperationGate _gate;
     private string _current = "";
 
     /// <summary>Opens on settings that were read (<see cref="AppSettings.LoadOrGiveUp"/>), never on unsaved defaults.</summary>
@@ -55,8 +57,21 @@ internal sealed class frmMain : Form
         KeyPreview = true;
 
         var gate = new OperationGate(OperationGate.DefaultLockPath, OperationGate.DefaultLockProblem); // one operation at a time, here and in any other window
+        _gate = gate;
         // Shown before the operation does anything (and before its own questions), while it holds its turn.
         gate.LockUnavailable += (_, problem) => MessageBox.Show(this, problem, "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        // The taskbar button shows how far an operation is, and the side menu where one ended out of sight.
+        _taskbar = new Taskbar(this);
+        gate.Started += (_, _) => _taskbar.Started();
+        gate.ProgressChanged += (_, fraction) => _taskbar.Progress(fraction);
+        gate.Ended += (_, ended) =>
+        {
+            _taskbar.Ended(ended.Failed);
+            if (_sections.FirstOrDefault(s => s.Button.Text == ended.Page) is { Button: { } button } section && section.Key != _current)
+            {
+                button.Dot = true;
+            }
+        };
         _sort = new SortView(settings, Save, gate);
         _near = new NearDuplicatesView(settings, Save, gate);
         _compress = new CompressView(settings, Save, gate);
@@ -122,6 +137,12 @@ internal sealed class frmMain : Form
         {
             WindowState = FormWindowState.Maximized;
         }
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        _taskbar.Seen(_gate.Running is not null);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -203,6 +224,7 @@ internal sealed class frmMain : Form
             section.Page.Visible = shown;
             if (shown)
             {
+                section.Button.Dot = false; // seen
                 ActiveControl = section.Button; // not the first text box of the section, which would select its text
             }
         }

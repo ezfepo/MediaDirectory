@@ -521,6 +521,7 @@ internal sealed class CompressView : UserControl
             _scanBar.Indeterminate = p.Total == 0;
             _scanBar.Maximum = Math.Max(1, p.Total);
             _scanBar.Value = p.Done;
+            _gate.Report(p.Total > 0 ? (double)p.Done / p.Total : 0);
             _scanTitle.Text = p.Total == 0 ? "No videos found" : $"Reading {p.Done} of {Wording.Plural(p.Total, "video")}";
         });
 
@@ -545,6 +546,7 @@ internal sealed class CompressView : UserControl
         catch (Exception ex)
         {
             _cancellation = null;
+            _gate.ReportFailure();
             ShowSetup();
             MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -825,6 +827,7 @@ internal sealed class CompressView : UserControl
         }
         catch (Exception ex)
         {
+            _gate.ReportFailure();
             MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
             result = new CompressionResult(selected.Count, [], [], Cancelled: true);
         }
@@ -855,6 +858,8 @@ internal sealed class CompressView : UserControl
         {
             return; // a late report of a video that already ended
         }
+
+        _gate.Report(p.Share);
 
         _currentIndex = p.Index;
         bool convert = p.Video.State == VideoState.Convert;

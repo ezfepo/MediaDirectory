@@ -468,6 +468,7 @@ internal sealed class NearDuplicatesView : UserControl
         _bar.Indeterminate = !counting;
         if (counting)
         {
+            _gate.Report((double)p.Done / p.Total);
             _bar.Maximum = p.Total;
             _bar.Value = p.Done;
             _timeLeft.Text = ProgressEstimate.Remaining(p.Done, p.Total, _stageClock!.Elapsed) is { } left
@@ -535,6 +536,7 @@ internal sealed class NearDuplicatesView : UserControl
         catch (Exception ex)
         {
             _cancellation = null;
+            _gate.ReportFailure();
             ShowSetup();
             MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }

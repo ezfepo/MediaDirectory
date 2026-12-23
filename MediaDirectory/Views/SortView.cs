@@ -434,6 +434,7 @@ internal sealed class SortView : UserControl
                 _bar.Indeterminate = false;
                 _bar.Maximum = Math.Max(1, p.Total);
                 _bar.Value = p.Done;
+                _gate.Report(p.Total > 0 ? (double)p.Done / p.Total : 0); // the taskbar button too
                 if (p.CurrentFile is not null)
                 {
                     _progressTitle.Text = $"Reading {p.Done + 1} of {p.Total} files";
@@ -671,6 +672,7 @@ internal sealed class SortView : UserControl
         }
         catch (Exception ex)
         {
+            _gate.ReportFailure();
             ShowError(ex);
         }
         finally

@@ -461,6 +461,7 @@ internal sealed class ReviewView : UserControl
         catch (Exception ex)
         {
             // Whatever went wrong, what was done is in the log; the list below shows where the files are now.
+            _gate.ReportFailure();
             _result = $"Stopped by an error: {ex.Message} What was done is in {ReviewFolders.LogFileName}.";
         }
         finally
