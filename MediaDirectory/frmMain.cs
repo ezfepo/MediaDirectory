@@ -1,3 +1,5 @@
+using Microsoft.Win32;
+
 namespace MediaDirectory;
 
 /// <summary>
@@ -9,6 +11,7 @@ internal sealed class frmMain : Form
     private const string SortKey = "sort";
     private const string NearKey = "near-duplicates";
     private const string CompressKey = "compress";
+    private const string ReviewKey = "review";
     private const string SettingsKey = "settings";
 
     private readonly AppSettings _settings;
@@ -28,6 +31,7 @@ internal sealed class frmMain : Form
     private readonly SortView _sort;
     private readonly NearDuplicatesView _near;
     private readonly CompressView _compress;
+    private readonly ReviewView _review;
     private readonly SettingsView _settingsView;
     private string _current = "";
 
@@ -42,6 +46,7 @@ internal sealed class frmMain : Form
         Text = "Media Directory";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Theme.NavBackground;
+        ForeColor = Theme.Text; // what every control without a colour of its own takes
         ClientSize = new Size(1200, 760);
         MinimumSize = new Size(940, 640);
         StartPosition = FormStartPosition.CenterScreen;
@@ -53,8 +58,13 @@ internal sealed class frmMain : Form
         _sort = new SortView(settings, Save, gate);
         _near = new NearDuplicatesView(settings, Save, gate);
         _compress = new CompressView(settings, Save, gate);
+        _review = new ReviewView(settings, Save, gate);
         _settingsView = new SettingsView(settings, Save);
         _settingsView.Changed += (_, _) => SettingsChanged();
+        _settingsView.AppearanceChanged += (_, _) => Theme.Switch(this, _settings.Appearance);
+        // "Same as Windows" follows a change of Windows' app mode while the window is open.
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        Disposed += (_, _) => SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
 
         var nav = new TableLayoutPanel
         {
@@ -68,6 +78,7 @@ internal sealed class frmMain : Form
         nav.Controls.Add(AddSection(SortKey, "Sort new files", Theme.GlyphSort, _sort));
         nav.Controls.Add(AddSection(NearKey, "Near duplicates", Theme.GlyphCopies, _near));
         nav.Controls.Add(AddSection(CompressKey, "Compress videos", Theme.GlyphVideo, _compress));
+        nav.Controls.Add(AddSection(ReviewKey, "Review folders", Theme.GlyphReview, _review));
         var filler = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         nav.Controls.Add(filler);
         nav.Controls.Add(Theme.Line(Theme.Border));
@@ -87,6 +98,7 @@ internal sealed class frmMain : Form
         Controls.Add(new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Theme.Border });
         Controls.Add(nav);
         ResumeLayout(false);
+        Theme.Recolor(this, Theme.Current); // links, lists and text boxes in the colours of the look
 
         ShowLibrary();
         ShowSection(_sections.Any(s => s.Key == settings.LastSection) ? settings.LastSection! : SortKey);
@@ -108,9 +120,23 @@ internal sealed class frmMain : Form
         }
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.UseDarkTitleBar(this);
+    }
+
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.General && _settings.Appearance == Appearance.System && IsHandleCreated)
+        {
+            BeginInvoke(() => Theme.Switch(this, Appearance.System)); // raised on another thread
+        }
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        string? busy = _sort.IsBusy ? SortKey : _near.IsBusy ? NearKey : _compress.IsBusy ? CompressKey : null;
+        string? busy = _sort.IsBusy ? SortKey : _near.IsBusy ? NearKey : _compress.IsBusy ? CompressKey : _review.IsBusy ? ReviewKey : null;
         if (busy is not null && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
@@ -128,7 +154,7 @@ internal sealed class frmMain : Form
         base.OnFormClosing(e);
     }
 
-    /// <summary>Ctrl+1 to Ctrl+4 open the sections in menu order.</summary>
+    /// <summary>Ctrl+1 to Ctrl+5 open the sections in menu order.</summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         Keys key = keyData & Keys.KeyCode;
@@ -182,6 +208,7 @@ internal sealed class frmMain : Form
             SortKey => _sort.RunButton,
             NearKey => _near.RunButton,
             CompressKey => _compress.RunButton,
+            ReviewKey => _review.RunButton,
             _ => null,
         };
         _settings.LastSection = key;
@@ -194,6 +221,7 @@ internal sealed class frmMain : Form
         _sort.RefreshRecentFolders();
         _near.ApplySettings();
         _compress.ApplySettings();
+        _review.RefreshFolders();
     }
 
     private void ShowLibrary()

@@ -28,6 +28,7 @@ internal static class Program
             return 0;
         }
 
+        Theme.Start(settings.Appearance); // before the window, so it opens in the right look
         Application.Run(new frmMain(settings));
         return 0;
     }

@@ -53,12 +53,18 @@ internal sealed class AppSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? LegacyNearDuplicateVideos { get; set; }
 
+    /// <summary>The folder last looked at in Review folders; empty means the library.</summary>
+    public string ReviewFolder { get; set; } = "";
+
     public double VideoTargetMbps { get; set; } = VideoCompressor.DefaultMbps;
 
     /// <summary>The folder last scanned for videos to compress.</summary>
     public string CompressFolder { get; set; } = "";
     public bool CompressSubfolders { get; set; } = true;
     public bool VideoFastMode { get; set; }
+
+    /// <summary>Light, dark, or as Windows' app mode (the default).</summary>
+    public Appearance Appearance { get; set; } = Appearance.System;
 
     public string? LastSection { get; set; }
     public int WindowWidth { get; set; }
@@ -178,7 +184,9 @@ internal sealed class AppSettings
         LegacyNearDuplicateVideos = null;
         NearDuplicateMedia = Enum.IsDefined(NearDuplicateMedia) ? NearDuplicateMedia : NearDuplicateMedia.Pictures;
         NearDuplicateFolder = (NearDuplicateFolder ?? "").Trim();
+        Appearance = Enum.IsDefined(Appearance) ? Appearance : Appearance.System;
         CompressFolder = (CompressFolder ?? "").Trim();
+        ReviewFolder = (ReviewFolder ?? "").Trim();
         VideoTargetMbps = double.IsFinite(VideoTargetMbps)
             ? Math.Round(Math.Clamp(VideoTargetMbps, MinMbps, MaxMbps), 1)
             : VideoCompressor.DefaultMbps;

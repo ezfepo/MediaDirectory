@@ -67,6 +67,10 @@ internal static class VideoCompressor
     /// </summary>
     public static bool IsTemporary(string path) =>
         System.IO.Path.GetFileNameWithoutExtension(path).EndsWith(TempMarker, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether the file is a video this app knows (by its extension).</summary>
+    public static bool IsVideo(string path) => Extensions.Contains(System.IO.Path.GetExtension(path).ToLowerInvariant());
+
     private const int AudioKbps = 128;
 
     /// <summary>Free space that must be left over besides what a copy is expected to take.</summary>

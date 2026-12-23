@@ -206,7 +206,12 @@ internal sealed class NearDuplicatesView : UserControl
                 await CheckFfmpegAsync();
             }
         };
-        Disposed += (_, _) => _thumbnails?.Dispose();
+        Theme.Changed += OnThemeChanged;
+        Disposed += (_, _) =>
+        {
+            Theme.Changed -= OnThemeChanged;
+            _thumbnails?.Dispose();
+        };
         ShowSetup();
     }
 
@@ -327,10 +332,7 @@ internal sealed class NearDuplicatesView : UserControl
             },
         });
         _grid.ColumnHeadersDefaultCellStyle.Font = Theme.Strong;
-        _grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.Card;
-        _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Card;
-        _grid.DefaultCellStyle.SelectionBackColor = Theme.NavSelected;
-        _grid.DefaultCellStyle.SelectionForeColor = Theme.Text;
+        Theme.StyleGrid(_grid);
         _grid.CellFormatting += OnCellFormatting;
         _grid.CellDoubleClick += OnCellDoubleClick;
         _grid.CellMouseDown += OnCellMouseDown;
@@ -606,6 +608,13 @@ internal sealed class NearDuplicatesView : UserControl
         UpdateAcceptButton();
     }
 
+    /// <summary>The waiting pictures are drawn in the colours of the look: draw them again.</summary>
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        _thumbnails?.RefreshPlaceholders();
+        _grid.Invalidate();
+    }
+
     private ThumbnailLoader CreateThumbnails()
     {
         var loader = new ThumbnailLoader(LogicalToDeviceUnits(ThumbLogical));
@@ -682,8 +691,7 @@ internal sealed class NearDuplicatesView : UserControl
             return;
         }
 
-        _pictureMenu.Items.Clear();
-        FileMenu.FillFile(_pictureMenu, path, c.IsVideo ? "Play video" : "Open picture");
+        FileMenu.Fill(_pictureMenu, path);
         _pictureMenu.Show(Cursor.Position);
     }
 

@@ -2,43 +2,63 @@ using System.Diagnostics;
 
 namespace MediaDirectory;
 
+/// <summary>What a menu item does with its file.</summary>
+internal enum FileAction { Open, OpenBoth, ShowInFolder, CopyPath, Separator }
+
+/// <summary>One item of a file's right-click menu; the first one is what a double-click does.</summary>
+internal sealed record FileMenuEntry(string Text, FileAction Action, string Path, string? Other = null);
+
 /// <summary>
-/// The right-click actions on a file in a list: open it, show it in Explorer, copy its path; for a compressed video,
-/// play it, its original or both.
+/// The right-click menu on a file, the same on every page (preview list, near-duplicate pictures, compression list):
+/// open the picture or play the video, show it in its folder, copy its path; for a compressed video also its original.
 /// </summary>
 internal static class FileMenu
 {
-    /// <summary>The actions on a compressed video and its original, or on any other file.</summary>
-    public static void FillVideo(ContextMenuStrip menu, string path)
+    /// <summary>The items for a file: by its kind, and with its original when it was compressed.</summary>
+    public static IReadOnlyList<FileMenuEntry> Entries(string path, string? original)
     {
-        menu.Items.Clear();
-        if (VideoCompressor.FindOriginal(path) is { } original)
+        bool video = VideoCompressor.IsVideo(path);
+        if (video && original is not null)
         {
-            menu.Items.Add("Play new video", null, (_, _) => Open(path));
-            menu.Items.Add("Play original video", null, (_, _) => Open(original));
-            menu.Items.Add("Play both to compare", null, (_, _) =>
-            {
-                Open(original);
-                Open(path);
-            });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Show new video in folder", null, (_, _) => ShowInFolder(path));
-            menu.Items.Add("Show original video in folder", null, (_, _) => ShowInFolder(original));
-            menu.Items.Add("Copy path", null, (_, _) => Clipboard.SetText(path));
+            return
+            [
+                new("Play new video", FileAction.Open, path),
+                new("Play original video", FileAction.Open, original),
+                new("Play both to compare", FileAction.OpenBoth, original, path),
+                new("", FileAction.Separator, path),
+                new("Show new video in folder", FileAction.ShowInFolder, path),
+                new("Show original video in folder", FileAction.ShowInFolder, original),
+                new("Copy path", FileAction.CopyPath, path),
+            ];
         }
-        else
-        {
-            FillFile(menu, path, "Play video");
-        }
+
+        string open = video ? "Play video" : MediaOrganizer.IsSupported(path) ? "Open picture" : "Open";
+        return
+        [
+            new(open, FileAction.Open, path),
+            new("Show in folder", FileAction.ShowInFolder, path),
+            new("Copy path", FileAction.CopyPath, path),
+        ];
     }
 
-    /// <summary>Open, show in folder, copy path.</summary>
-    public static void FillFile(ContextMenuStrip menu, string path, string open = "Open")
+    /// <summary>Fills the menu for a file; the first item, in bold, is what a double-click does.</summary>
+    public static void Fill(ContextMenuStrip menu, string path)
     {
         menu.Items.Clear();
-        menu.Items.Add(open, null, (_, _) => Open(path)).Font = new Font(menu.Font, FontStyle.Bold); // what a double-click does
-        menu.Items.Add("Show in folder", null, (_, _) => ShowInFolder(path));
-        menu.Items.Add("Copy path", null, (_, _) => Clipboard.SetText(path));
+        foreach (FileMenuEntry entry in Entries(path, VideoCompressor.IsVideo(path) ? VideoCompressor.FindOriginal(path) : null))
+        {
+            if (entry.Action == FileAction.Separator)
+            {
+                menu.Items.Add(new ToolStripSeparator());
+                continue;
+            }
+
+            ToolStripItem item = menu.Items.Add(entry.Text, null, (_, _) => Run(entry));
+            if (menu.Items.Count == 1)
+            {
+                item.Font = new Font(menu.Font, FontStyle.Bold);
+            }
+        }
     }
 
     /// <summary>Opens the file with its usual program; says so when it is not there anymore.</summary>
@@ -77,50 +97,8 @@ internal static class FileMenu
         }
     }
 
-    /// <summary>The video menu on a grid of videos (compression list).</summary>
-    public static void Attach(DataGridView grid, Func<int, string> pathOfRow, Action<ContextMenuStrip>? addItems = null) =>
-        AttachMenu(grid, row => pathOfRow(row), (menu, path) =>
-        {
-            FillVideo(menu, path);
-            addItems?.Invoke(menu);
-        });
-
-    /// <summary>The file menu on a grid of files, plus a double-click that opens the file.</summary>
-    public static void AttachFiles(DataGridView grid, Func<int, string?> pathOfRow)
-    {
-        AttachMenu(grid, pathOfRow, (menu, path) => FillFile(menu, path));
-        grid.CellDoubleClick += (_, e) =>
-        {
-            if (e.RowIndex >= 0 && pathOfRow(e.RowIndex) is { } path)
-            {
-                Open(path);
-            }
-        };
-    }
-
-    /// <summary>The same menu on a picture (near-duplicate thumbnails), plus a double-click that opens it.</summary>
-    public static void AttachFile(Control control, Func<string?> path)
-    {
-        var menu = new ContextMenuStrip();
-        control.MouseUp += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Right && path() is { } file)
-            {
-                FillFile(menu, file);
-                menu.Show(control, e.Location);
-            }
-        };
-        control.DoubleClick += (_, _) =>
-        {
-            if (path() is { } file)
-            {
-                Open(file);
-            }
-        };
-    }
-
-    /// <summary>Shows the menu for the right-clicked row, which becomes the selected one if it was not.</summary>
-    private static void AttachMenu(DataGridView grid, Func<int, string?> pathOfRow, Action<ContextMenuStrip, string> fill)
+    /// <summary>The menu on a grid of files, plus a double-click that does the first item; <paramref name="addItems"/> adds the page's own.</summary>
+    public static void Attach(DataGridView grid, Func<int, string?> pathOfRow, Action<ContextMenuStrip>? addItems = null)
     {
         var menu = new ContextMenuStrip();
         grid.CellMouseDown += (_, e) =>
@@ -136,9 +114,37 @@ internal static class FileMenu
                 grid.Rows[e.RowIndex].Selected = true;
             }
 
-            fill(menu, path);
+            Fill(menu, path);
+            addItems?.Invoke(menu);
             menu.Show(Cursor.Position);
         };
+        grid.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && pathOfRow(e.RowIndex) is { } path)
+            {
+                Open(path);
+            }
+        };
+    }
+
+    private static void Run(FileMenuEntry entry)
+    {
+        switch (entry.Action)
+        {
+            case FileAction.Open:
+                Open(entry.Path);
+                break;
+            case FileAction.OpenBoth:
+                Open(entry.Path);
+                Open(entry.Other!);
+                break;
+            case FileAction.ShowInFolder:
+                ShowInFolder(entry.Path);
+                break;
+            case FileAction.CopyPath:
+                Clipboard.SetText(entry.Path);
+                break;
+        }
     }
 
     private static void Missing(string path) =>

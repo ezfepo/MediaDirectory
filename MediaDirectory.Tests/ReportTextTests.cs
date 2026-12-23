@@ -56,4 +56,26 @@ public class ReportTextTests
 
         Assert.Equal("No lesser copies", NearDuplicateSearch.Describe(result, NearDuplicateMedia.Videos));
     }
+
+    [Fact]
+    public void Every_page_names_the_right_click_items_the_same_way()
+    {
+        Assert.Equal(["Open picture", "Show in folder", "Copy path"], Texts(FileMenu.Entries(@"D:\p\IMG_0001.JPG", null)));
+        Assert.Equal(["Play video", "Show in folder", "Copy path"], Texts(FileMenu.Entries(@"D:\p\VID_0001.mp4", null)));
+        Assert.Equal(["Open", "Show in folder", "Copy path"], Texts(FileMenu.Entries(@"D:\p\notes.txt", null)));
+        Assert.Equal(
+            ["Play new video", "Play original video", "Play both to compare", "", "Show new video in folder", "Show original video in folder", "Copy path"],
+            Texts(FileMenu.Entries(@"D:\p\VID_0001.mp4", @"D:\p\_originals\VID_0001.mp4")));
+        Assert.Equal(["Open picture", "Show in folder", "Copy path"], Texts(FileMenu.Entries(@"D:\p\a.jpg", @"D:\p\_originals\a.jpg"))); // only videos have originals
+
+        static string[] Texts(IReadOnlyList<FileMenuEntry> entries) => [.. entries.Select(e => e.Text)];
+    }
+
+    [Fact]
+    public void Play_both_opens_the_original_and_the_new_video()
+    {
+        FileMenuEntry both = FileMenu.Entries(@"D:\p\v.mp4", @"D:\p\_originals\v.mp4").Single(e => e.Action == FileAction.OpenBoth);
+
+        Assert.Equal((@"D:\p\_originals\v.mp4", @"D:\p\v.mp4"), (both.Path, both.Other));
+    }
 }

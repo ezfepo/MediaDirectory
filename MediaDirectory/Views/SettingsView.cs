@@ -18,6 +18,7 @@ internal sealed class SettingsView : UserControl
     private readonly CheckBox _fast = new() { Text = "Fast mode (quicker, slightly lower quality)", AutoSize = true };
     private readonly Label _ffmpeg = new() { AutoSize = true, Font = Theme.Small, Margin = new Padding(0, 6, 12, 0) };
     private readonly LinkLabel _checkFfmpeg = new() { Text = "Check again", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+    private readonly ComboBox _appearance = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160, Anchor = AnchorStyles.Right };
     private readonly FolderBrowserDialog _dialog = new();
     private bool _loading;
 
@@ -50,6 +51,13 @@ internal sealed class SettingsView : UserControl
         library.AddRow(_libraryWarning);
         library.AddRow(Theme.MutedLabel("New files are checked against it for exact duplicates. Its caches are kept in its root folder.", Theme.Small));
         left.Controls.Add(library);
+
+        var look = new Card();
+        look.AddRow(Theme.HeadingLabel("Appearance"));
+        _appearance.Items.AddRange(["Same as Windows", "Light", "Dark"]); // in the order of Appearance
+        look.AddRow(Row(new Label { Text = "Mode", AutoSize = true, Anchor = AnchorStyles.Left }, _appearance));
+        look.AddRow(Theme.MutedLabel("Same as Windows follows Settings › Personalization › Colors, also when it changes.", Theme.Small));
+        left.Controls.Add(look);
 
         var sorting = new Card();
         sorting.AddRow(Theme.HeadingLabel("Sort new files"));
@@ -94,6 +102,15 @@ internal sealed class SettingsView : UserControl
         };
         _mbps.ValueChanged += (_, _) => Store(() => _settings.VideoTargetMbps = (double)_mbps.Value);
         _fast.CheckedChanged += (_, _) => Store(() => _settings.VideoFastMode = _fast.Checked);
+        _appearance.SelectedIndexChanged += (_, _) =>
+        {
+            if (!_loading)
+            {
+                _settings.Appearance = (Appearance)Math.Max(0, _appearance.SelectedIndex);
+                _save();
+                AppearanceChanged?.Invoke(this, EventArgs.Empty);
+            }
+        };
         _checkFfmpeg.LinkClicked += async (_, _) => await CheckFfmpegAsync();
         VisibleChanged += async (_, _) =>
         {
@@ -108,6 +125,9 @@ internal sealed class SettingsView : UserControl
     /// <summary>Raised when the library changes, and when the recent folders are cleared.</summary>
     public event EventHandler? Changed;
 
+    /// <summary>Raised when the person picks another look.</summary>
+    public event EventHandler? AppearanceChanged;
+
     /// <summary>Shows the stored values, which the other sections may have changed.</summary>
     public void LoadValues()
     {
@@ -121,6 +141,7 @@ internal sealed class SettingsView : UserControl
         _media.SelectedIndex = (int)_settings.NearDuplicateMedia;
         _mbps.Value = (decimal)_settings.VideoTargetMbps;
         _fast.Checked = _settings.VideoFastMode;
+        _appearance.SelectedIndex = (int)_settings.Appearance;
         _loading = false;
     }
 
