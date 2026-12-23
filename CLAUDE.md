@@ -5,7 +5,7 @@ Guidance for Claude Code when working in this repository.
 ## What this is
 
 MediaDirectory is a small Windows desktop utility (WinForms, .NET 10) with one window and a side menu
-(Sort new files, Near duplicates, Compress videos, Review folders, Settings). Its main job: pick a folder, click Sort files,
+(Sort new files, Near duplicates, Compress videos, Review folders, Activity log, Settings). Its main job: pick a folder, click Sort files,
 and every photo/video directly inside that folder gets moved into a `yyyy-MM-dd` subfolder based on the earliest date it can determine for
 that file (EXIF metadata, WhatsApp-style filename, or file timestamps — whichever is
 earliest). It does not recurse into subdirectories.
@@ -17,7 +17,7 @@ earliest). It does not recurse into subdirectories.
 - `MediaDirectory/Program.cs` — entry point. With arguments (`--dir`, `--library`, `--group-by-month`,
   `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_mediadirectory-progress.txt`.
 - `MediaDirectory/frmMain.cs` — the main window, built in code (no designer file): side menu, library under it, one
-  page per section (Ctrl+1..5), kept alive so a section keeps running while another is shown; the window does not
+  page per section (Ctrl+1..6), kept alive so a section keeps running while another is shown; the window does not
   close while one is busy. Only one operation runs at a time (`OperationGate`, shared by the pages: sort/preview,
   near-duplicate search/move, video scan/compression, ffmpeg install), also across processes through a lock file in
   `%LocalAppData%\MediaDirectory\operation.lock` held open while one runs: another window or a headless run (exit code 3)
@@ -42,6 +42,7 @@ earliest). It does not recurse into subdirectories.
   time left and Cancel, the PC kept awake → result on the page with Try again for the ones not done),
   `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why
   and where Back would put it; Back to day folder, Keep here, Move to Recycle Bin, Open in Explorer, all equal buttons),
+  `ActivityView` (Activity log: one line per run, newest first, its files beside it, Find a file across every log; reads only),
   `ThumbnailLoader` (background thumbnails, reusable) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
   (`AutoScaleMode.Dpi`), so pages are created in its constructor; auto-sized buttons must use `GrowAndShrink`.
 - `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
@@ -124,6 +125,12 @@ earliest). It does not recurse into subdirectories.
   for good" warning owned by the window; seams `RecycleBinAvailable` and `SendToRecycleBin`. Each action lists the files again
   first (a file gone since is left alone). Every action is logged to `_review-log.csv` in the folder looked at: opened before the
   first file (unwritable: nothing happens), a row that fails moves its file back; nothing is ever overwritten.
+- `ActivityLog.cs` — the Activity log page without its window: finds the logs under a folder (`_mediadirectory-log.csv`,
+  `_similar-log.csv`, `_mediadirectory-compression.csv` and its " (2)" spare, `_review-log.csv`; `_` folders, junctions and
+  links not entered), reads them by column position (older sort logs have Spanish headers and side folder names), skips rows
+  without a date, and groups each log's rows into runs where more than 10 minutes pass between two. The near-duplicate log has
+  no date per row: its rows count from the log's last write. `Summarize`, `WentTo`, `Why` give the page's texts; `Search`
+  finds file names. It never writes.
 - `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.
 - `MediaDirectory/app.ico` — application icon (also used as the .exe icon via
   `ApplicationIcon` in the csproj).
