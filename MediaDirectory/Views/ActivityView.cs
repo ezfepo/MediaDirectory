@@ -8,7 +8,7 @@ namespace MediaDirectory;
 /// The "Activity log" section: what Media Directory did, read from the logs it leaves in each folder. One line per run,
 /// the newest first; the files of the chosen run next to it; "Find a file" searches every log. It only reads.
 /// </summary>
-internal sealed class ActivityView : UserControl
+internal sealed class ActivityView : UserControl, IShortcutPage
 {
     private const string Product = "Media Directory";
 
@@ -183,6 +183,20 @@ internal sealed class ActivityView : UserControl
 
     /// <summary>Never busy in a way that matters: it only reads.</summary>
     public bool IsBusy => false;
+
+    public void FocusFind()
+    {
+        _find.Focus();
+        _find.SelectAll();
+    }
+
+    public bool ReadAgain()
+    {
+        _ = LookAsync();
+        return true;
+    }
+
+    public bool CancelRunning() => false;
 
     /// <summary>The button Enter presses: "Look again".</summary>
     public Button? RunButton => _busy ? null : _look;

@@ -10,7 +10,7 @@ namespace MediaDirectory;
 /// with them, with the space the checked ones need; while compressing, the progress; at the end what was saved, and the
 /// videos that could not be done, ready to try again. Originals are moved to <c>_originals</c>, never deleted.
 /// </summary>
-internal sealed class CompressView : UserControl
+internal sealed class CompressView : UserControl, IShortcutPage
 {
     private const string Product = "Media Directory";
     private readonly OperationGate _gate;
@@ -220,6 +220,36 @@ internal sealed class CompressView : UserControl
 
     /// <summary>True while scanning or compressing; the main window does not close then.</summary>
     public bool IsBusy => _cancellation is not null;
+
+    public void FocusFind()
+    {
+        if (_filters.Visible && _filters.Controls.OfType<TextBox>().FirstOrDefault(t => t.Visible) is { } filter)
+        {
+            filter.Focus(); // the File filter of the list
+        }
+        else if (_folder.Visible)
+        {
+            _folder.Focus();
+        }
+    }
+
+    public bool ReadAgain() => false;
+
+    public bool CancelRunning()
+    {
+        if (_cancellation is null || !_cancel.Enabled)
+        {
+            return false;
+        }
+
+        if (MessageBox.Show(FindForm(), "Stop now? A video being compressed keeps its original; the ones already done stay done.",
+                Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+        {
+            Cancel();
+        }
+
+        return true;
+    }
 
     /// <summary>The button Enter presses: only "Scan videos". Compressing always needs a click.</summary>
     public Button? RunButton => !IsBusy && _setupScroll.Visible && _scan.Enabled ? _scan : null;

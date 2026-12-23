@@ -5,7 +5,7 @@ namespace MediaDirectory;
 /// folder, with why and where "Back to day folder" would put it. Checked files go back, stay where they are as reviewed,
 /// or go to the Recycle Bin, where there is one. Nothing is deleted for good.
 /// </summary>
-internal sealed class ReviewView : UserControl
+internal sealed class ReviewView : UserControl, IShortcutPage
 {
     private const string Product = "Media Directory";
     private const int ThumbLogical = 88;
@@ -31,6 +31,11 @@ internal sealed class ReviewView : UserControl
     private readonly Dictionary<string, LinkLabel> _filterLinks = [];
     private readonly LinkLabel _checkAll = Link("Check all");
     private readonly LinkLabel _uncheckAll = Link("Uncheck all");
+    private readonly LinkLabel _goSort = new() { Text = "Go to Sort new files", AutoSize = true, Visible = false, Margin = new Padding(2, 4, 0, 0) };
+
+    /// <summary>Raised to open another section ("sort"), from the empty page's link.</summary>
+    public event EventHandler<string>? GoTo;
+
     private readonly Label _note = new() { AutoSize = true, Dock = DockStyle.Fill, Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(2, 4, 0, 0) };
     private readonly Card _listCard = new() { AutoSize = false, Dock = DockStyle.Fill, Padding = new Padding(4) };
     private readonly DataGridView _grid = new()
@@ -127,6 +132,8 @@ internal sealed class ReviewView : UserControl
         _listCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.Controls.Add(_listCard);
         root.Controls.Add(_note);
+        root.Controls.Add(_goSort);
+        _goSort.LinkClicked += (_, _) => GoTo?.Invoke(this, "sort");
 
         root.Controls.Add(Theme.Line(Theme.Border));
         Button[] buttons = [_explorer, _recycle, _keep, _back];
@@ -185,6 +192,16 @@ internal sealed class ReviewView : UserControl
 
     /// <summary>True while files are being moved; the main window does not close then.</summary>
     public bool IsBusy => _busy;
+
+    public void FocusFind() => _folder.Focus();
+
+    public bool ReadAgain()
+    {
+        _ = LookAsync();
+        return true;
+    }
+
+    public bool CancelRunning() => false;
 
     /// <summary>The button Enter presses: only "Look again", which reads; moving needs a click.</summary>
     public Button? RunButton => _busy ? null : _look;
@@ -410,6 +427,14 @@ internal sealed class ReviewView : UserControl
         _recycle.Enabled = any && noBin is null;
         _note.ForeColor = noBin is null ? Theme.Muted : Theme.Warning;
         _note.Text = noBin ?? _result;
+
+        bool empty = !_busy && _root.Length > 0 && _rows.Count == 0;
+        _goSort.Visible = empty;
+        if (empty && noBin is null && _result.Length == 0)
+        {
+            _note.Text = "Nothing set aside here. Sort new files sends doubtful files, memes and exact copies to these folders; " +
+                "Near duplicates sends lesser copies.";
+        }
 
         if (!_busy && _root.Length > 0)
         {

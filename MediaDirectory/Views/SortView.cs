@@ -6,7 +6,7 @@ namespace MediaDirectory;
 /// The "Sort new files" section. First a folder and the cleanup steps; while sorting, the progress, where the files are
 /// going and the last few moves; at the end the same counts with links to the folders.
 /// </summary>
-internal sealed class SortView : UserControl
+internal sealed class SortView : UserControl, IShortcutPage
 {
     private const string Product = "Media Directory";
     private readonly OperationGate _gate;
@@ -173,6 +173,27 @@ internal sealed class SortView : UserControl
 
     public bool IsBusy => _cancellation is not null;
 
+    public void FocusFind()
+    {
+        if (_setup.Visible)
+        {
+            _folder.Focus();
+        }
+    }
+
+    public bool ReadAgain() => false;
+
+    public bool CancelRunning()
+    {
+        if (!IsBusy || !_cancel.Enabled)
+        {
+            return false;
+        }
+
+        Cancel();
+        return true;
+    }
+
     /// <summary>
     /// The button Enter presses: start, or go back once a run is shown. None while running, nor after a preview, where
     /// Enter must not start moving files.
@@ -188,8 +209,39 @@ internal sealed class SortView : UserControl
         _folder.Text = text;
     }
 
+    /// <summary>Raised when the library is chosen here (first use), so the window shows it.</summary>
+    public event EventHandler? LibraryChosen;
+
+    /// <summary>Shown while there is no library: duplicates are found against it, so it comes first.</summary>
+    private readonly Card _libraryCard = new();
+
+    /// <summary>Shows the "choose your library" card while the library is not set or not there.</summary>
+    public void RefreshLibraryCard() =>
+        _libraryCard.Visible = _settings.LibraryPath.Length == 0 || !Directory.Exists(_settings.LibraryPath);
+
     private void BuildSetup()
     {
+        _libraryCard.AddRow(new Label { Text = "Choose your library first", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
+        _libraryCard.AddRow(Theme.MutedLabel(
+            "The library is the folder with all your photos and videos already sorted, such as D:\\Pictures. New files are " +
+            "compared with it to find exact duplicates.", Theme.Small));
+        Button choose = Theme.PrimaryButton("Choose library folder...");
+        choose.Anchor = AnchorStyles.Left;
+        choose.Margin = new Padding(0, 8, 0, 0);
+        choose.Click += (_, _) =>
+        {
+            using var dialog = new FolderBrowserDialog { Description = "Choose the library: the folder with your sorted photos and videos" };
+            if (dialog.ShowDialog(FindForm()) == DialogResult.OK)
+            {
+                _settings.LibraryPath = dialog.SelectedPath;
+                _save();
+                RefreshLibraryCard();
+                LibraryChosen?.Invoke(this, EventArgs.Empty);
+            }
+        };
+        _libraryCard.AddRow(choose);
+        _setup.Controls.Add(_libraryCard);
+
         var folderCard = new Card();
         folderCard.AddRow(new Label { Text = "Folder to sort", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 6) });
         var folderRow = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = Padding.Empty };
@@ -359,6 +411,7 @@ internal sealed class SortView : UserControl
 
     private void ShowSetup()
     {
+        RefreshLibraryCard();
         _intro.Text = "Moves every photo and video of a folder into a day folder, after taking out duplicates and doubtful files.";
         _setup.Visible = true;
         _run.Visible = false;

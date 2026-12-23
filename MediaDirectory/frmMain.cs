@@ -81,6 +81,8 @@ internal sealed class frmMain : Form
         _near = new NearDuplicatesView(settings, Save, gate);
         _compress = new CompressView(settings, Save, gate);
         _review = new ReviewView(settings, Save, gate);
+        _review.GoTo += (_, key) => ShowSection(key);
+        _sort.LibraryChosen += (_, _) => SettingsChanged();
         _activity = new ActivityView(settings, Save);
         _settingsView = new SettingsView(settings, Save);
         _settingsView.Changed += (_, _) => SettingsChanged();
@@ -123,6 +125,7 @@ internal sealed class frmMain : Form
         Controls.Add(nav);
         ResumeLayout(false);
         Theme.Recolor(this, Theme.Current); // links, lists and text boxes in the colours of the look
+        ShowShortcuts(this);
 
         ShowLibrary();
         ShowSection(_sections.Any(s => s.Key == settings.LastSection) ? settings.LastSection! : SortKey);
@@ -230,9 +233,26 @@ internal sealed class frmMain : Form
         base.OnFormClosing(e);
     }
 
-    /// <summary>Ctrl+1 to Ctrl+6 open the sections in menu order.</summary>
+    /// <summary>
+    /// Ctrl+1 to Ctrl+6 open the sections in menu order; Ctrl+F, F5 and Esc go to the open section (search, read again,
+    /// cancel). Esc only stops something running; otherwise it does what it always does.
+    /// </summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_sections.FirstOrDefault(s => s.Key == _current).Page is IShortcutPage page)
+        {
+            switch (keyData)
+            {
+                case Keys.Control | Keys.F:
+                    page.FocusFind();
+                    return true;
+                case Keys.F5 when page.ReadAgain():
+                    return true;
+                case Keys.Escape when page.CancelRunning():
+                    return true;
+            }
+        }
+
         Keys key = keyData & Keys.KeyCode;
         if ((keyData & Keys.Modifiers) == Keys.Control && key is >= Keys.D1 and <= Keys.D9)
         {
@@ -248,6 +268,27 @@ internal sealed class frmMain : Form
     }
 
     private void Save() => _settings.Save(AppSettings.DefaultPath);
+
+    /// <summary>The shortcut of each button that has one, in its tooltip, so they can be found.</summary>
+    private void ShowShortcuts(Control root)
+    {
+        foreach (Control control in root.Controls)
+        {
+            string? tip = control switch
+            {
+                Button { Text: "Look again" } => "Look again (F5)",
+                Button { Text: "Cancel" } => "Cancel (Esc)",
+                TextBox { PlaceholderText: "file name" } => "Find a file in every log (Ctrl+F)",
+                _ => null,
+            };
+            if (tip is not null)
+            {
+                _tips.SetToolTip(control, tip);
+            }
+
+            ShowShortcuts(control);
+        }
+    }
 
     private NavButton AddSection(string key, string text, string glyph, Control page)
     {
@@ -296,6 +337,7 @@ internal sealed class frmMain : Form
     private void SettingsChanged()
     {
         ShowLibrary();
+        _sort.RefreshLibraryCard();
         _ = CountWaitingAsync(walk: true);
         _sort.RefreshRecentFolders();
         _near.ApplySettings();
