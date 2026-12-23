@@ -339,10 +339,7 @@ internal sealed class CompressView : UserControl
         _list.Controls.Add(selection, 0, 2);
 
         _grid.ColumnHeadersDefaultCellStyle.Font = Theme.Strong;
-        _grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.Card;
-        _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Card;
-        _grid.DefaultCellStyle.SelectionBackColor = Theme.NavSelected;
-        _grid.DefaultCellStyle.SelectionForeColor = Theme.Text;
+        Theme.StyleGrid(_grid);
         _grid.CurrentCellDirtyStateChanged += (_, _) =>
         {
             if (_grid.IsCurrentCellDirty)

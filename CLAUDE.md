@@ -28,7 +28,11 @@ earliest). It does not recurse into subdirectories.
   `MEDIADIRECTORY_LOCK_DIR` (a full folder path; the file is always `operation.lock`, so it can never be a photo) and puts it back.
   Every section is a `UserControl` in `Views/`; Enter presses each page's `RunButton`, which
   only ever starts a read-only step (sort excepted), never a move.
-- `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `ThinProgressBar`,
+- `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons; a light and a dark `Palette`, chosen in
+  Settings › Appearance: Same as Windows (default, follows Windows' app mode live), Light or Dark. Every background and every
+  text colour plays one role and differs from the others of its kind in both palettes, so `Theme.Switch` recolours the open
+  window by role and recreates the controls Windows draws itself; `Application.SetColorMode` gives those the same mode;
+  tests check WCAG contrast of 4.5:1 or better), `Card`, `NavButton`, `ThinProgressBar`,
   `SortView` (choose → sorting with progress, counts per destination and the last moves, Cancel → result with links to
   the folders and the run log; a preview shows the decisions in a list filtered by the tiles (as tall as the window allows), with Save the list and
   Sort these files, and Enter never starts moving after a preview), `NearDuplicatesView` (folder, Pictures/Videos/Both and how

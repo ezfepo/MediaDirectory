@@ -282,10 +282,7 @@ internal sealed class SortView : UserControl
         _list.Columns[1].FillWeight = 20;
         _list.Columns[2].FillWeight = 45;
         _list.ColumnHeadersDefaultCellStyle.Font = Theme.Strong;
-        _list.ColumnHeadersDefaultCellStyle.BackColor = Theme.Card;
-        _list.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Card;
-        _list.DefaultCellStyle.SelectionBackColor = Theme.NavSelected;
-        _list.DefaultCellStyle.SelectionForeColor = Theme.Text;
+        Theme.StyleGrid(_list);
         _list.Columns[0].DefaultCellStyle.Font = Theme.Mono;
         _list.AccessibleName = "Where each file would go";
         // The files are still in the folder during a preview: they can be opened or shown in Explorer.

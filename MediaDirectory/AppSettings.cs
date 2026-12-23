@@ -60,6 +60,9 @@ internal sealed class AppSettings
     public bool CompressSubfolders { get; set; } = true;
     public bool VideoFastMode { get; set; }
 
+    /// <summary>Light, dark, or as Windows' app mode (the default).</summary>
+    public Appearance Appearance { get; set; } = Appearance.System;
+
     public string? LastSection { get; set; }
     public int WindowWidth { get; set; }
     public int WindowHeight { get; set; }
@@ -178,6 +181,7 @@ internal sealed class AppSettings
         LegacyNearDuplicateVideos = null;
         NearDuplicateMedia = Enum.IsDefined(NearDuplicateMedia) ? NearDuplicateMedia : NearDuplicateMedia.Pictures;
         NearDuplicateFolder = (NearDuplicateFolder ?? "").Trim();
+        Appearance = Enum.IsDefined(Appearance) ? Appearance : Appearance.System;
         CompressFolder = (CompressFolder ?? "").Trim();
         VideoTargetMbps = double.IsFinite(VideoTargetMbps)
             ? Math.Round(Math.Clamp(VideoTargetMbps, MinMbps, MaxMbps), 1)

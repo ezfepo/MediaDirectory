@@ -1,3 +1,5 @@
+using Microsoft.Win32;
+
 namespace MediaDirectory;
 
 /// <summary>
@@ -42,6 +44,7 @@ internal sealed class frmMain : Form
         Text = "Media Directory";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Theme.NavBackground;
+        ForeColor = Theme.Text; // what every control without a colour of its own takes
         ClientSize = new Size(1200, 760);
         MinimumSize = new Size(940, 640);
         StartPosition = FormStartPosition.CenterScreen;
@@ -55,6 +58,10 @@ internal sealed class frmMain : Form
         _compress = new CompressView(settings, Save, gate);
         _settingsView = new SettingsView(settings, Save);
         _settingsView.Changed += (_, _) => SettingsChanged();
+        _settingsView.AppearanceChanged += (_, _) => Theme.Switch(this, _settings.Appearance);
+        // "Same as Windows" follows a change of Windows' app mode while the window is open.
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        Disposed += (_, _) => SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
 
         var nav = new TableLayoutPanel
         {
@@ -87,6 +94,7 @@ internal sealed class frmMain : Form
         Controls.Add(new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Theme.Border });
         Controls.Add(nav);
         ResumeLayout(false);
+        Theme.Recolor(this, Theme.Current); // links, lists and text boxes in the colours of the look
 
         ShowLibrary();
         ShowSection(_sections.Any(s => s.Key == settings.LastSection) ? settings.LastSection! : SortKey);
@@ -105,6 +113,20 @@ internal sealed class frmMain : Form
         if (_settings.WindowMaximized)
         {
             WindowState = FormWindowState.Maximized;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.UseDarkTitleBar(this);
+    }
+
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.General && _settings.Appearance == Appearance.System && IsHandleCreated)
+        {
+            BeginInvoke(() => Theme.Switch(this, Appearance.System)); // raised on another thread
         }
     }
 
