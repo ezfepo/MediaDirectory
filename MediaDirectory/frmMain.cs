@@ -12,6 +12,7 @@ internal sealed class frmMain : Form
     private const string NearKey = "near-duplicates";
     private const string CompressKey = "compress";
     private const string ReviewKey = "review";
+    private const string ActivityKey = "activity";
     private const string SettingsKey = "settings";
 
     private readonly AppSettings _settings;
@@ -32,6 +33,7 @@ internal sealed class frmMain : Form
     private readonly NearDuplicatesView _near;
     private readonly CompressView _compress;
     private readonly ReviewView _review;
+    private readonly ActivityView _activity;
     private readonly SettingsView _settingsView;
     private string _current = "";
 
@@ -59,6 +61,7 @@ internal sealed class frmMain : Form
         _near = new NearDuplicatesView(settings, Save, gate);
         _compress = new CompressView(settings, Save, gate);
         _review = new ReviewView(settings, Save, gate);
+        _activity = new ActivityView(settings, Save);
         _settingsView = new SettingsView(settings, Save);
         _settingsView.Changed += (_, _) => SettingsChanged();
         _settingsView.AppearanceChanged += (_, _) => Theme.Switch(this, _settings.Appearance);
@@ -79,6 +82,7 @@ internal sealed class frmMain : Form
         nav.Controls.Add(AddSection(NearKey, "Near duplicates", Theme.GlyphCopies, _near));
         nav.Controls.Add(AddSection(CompressKey, "Compress videos", Theme.GlyphVideo, _compress));
         nav.Controls.Add(AddSection(ReviewKey, "Review folders", Theme.GlyphReview, _review));
+        nav.Controls.Add(AddSection(ActivityKey, "Activity log", Theme.GlyphActivity, _activity));
         var filler = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         nav.Controls.Add(filler);
         nav.Controls.Add(Theme.Line(Theme.Border));
@@ -154,7 +158,7 @@ internal sealed class frmMain : Form
         base.OnFormClosing(e);
     }
 
-    /// <summary>Ctrl+1 to Ctrl+5 open the sections in menu order.</summary>
+    /// <summary>Ctrl+1 to Ctrl+6 open the sections in menu order.</summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         Keys key = keyData & Keys.KeyCode;
@@ -209,6 +213,7 @@ internal sealed class frmMain : Form
             NearKey => _near.RunButton,
             CompressKey => _compress.RunButton,
             ReviewKey => _review.RunButton,
+            ActivityKey => _activity.RunButton,
             _ => null,
         };
         _settings.LastSection = key;
@@ -222,6 +227,7 @@ internal sealed class frmMain : Form
         _near.ApplySettings();
         _compress.ApplySettings();
         _review.RefreshFolders();
+        _activity.RefreshFolders();
     }
 
     private void ShowLibrary()

@@ -155,6 +155,7 @@ internal static class Theme
     public const string GlyphCopies = "\uE8C8";   // copy
     public const string GlyphVideo = "\uE714";    // video
     public const string GlyphReview = "\uE721";   // magnifier
+    public const string GlyphActivity = "\uE81C"; // history
     public const string GlyphSettings = "\uE713"; // gear
 
     /// <summary>Whether the look is dark: the person's choice, or Windows' app mode when they left it to Windows.</summary>
