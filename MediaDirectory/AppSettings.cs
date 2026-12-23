@@ -53,6 +53,9 @@ internal sealed class AppSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? LegacyNearDuplicateVideos { get; set; }
 
+    /// <summary>The folder last looked at in Review folders; empty means the library.</summary>
+    public string ReviewFolder { get; set; } = "";
+
     public double VideoTargetMbps { get; set; } = VideoCompressor.DefaultMbps;
 
     /// <summary>The folder last scanned for videos to compress.</summary>
@@ -183,6 +186,7 @@ internal sealed class AppSettings
         NearDuplicateFolder = (NearDuplicateFolder ?? "").Trim();
         Appearance = Enum.IsDefined(Appearance) ? Appearance : Appearance.System;
         CompressFolder = (CompressFolder ?? "").Trim();
+        ReviewFolder = (ReviewFolder ?? "").Trim();
         VideoTargetMbps = double.IsFinite(VideoTargetMbps)
             ? Math.Round(Math.Clamp(VideoTargetMbps, MinMbps, MaxMbps), 1)
             : VideoCompressor.DefaultMbps;

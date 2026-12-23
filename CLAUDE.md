@@ -5,7 +5,7 @@ Guidance for Claude Code when working in this repository.
 ## What this is
 
 MediaDirectory is a small Windows desktop utility (WinForms, .NET 10) with one window and a side menu
-(Sort new files, Near duplicates, Compress videos, Settings). Its main job: pick a folder, click Sort files,
+(Sort new files, Near duplicates, Compress videos, Review folders, Settings). Its main job: pick a folder, click Sort files,
 and every photo/video directly inside that folder gets moved into a `yyyy-MM-dd` subfolder based on the earliest date it can determine for
 that file (EXIF metadata, WhatsApp-style filename, or file timestamps — whichever is
 earliest). It does not recurse into subdirectories.
@@ -17,7 +17,7 @@ earliest). It does not recurse into subdirectories.
 - `MediaDirectory/Program.cs` — entry point. With arguments (`--dir`, `--library`, `--group-by-month`,
   `--no-duplicates`, `--no-review`, `--no-classifier`) it runs headless and writes `_mediadirectory-progress.txt`.
 - `MediaDirectory/frmMain.cs` — the main window, built in code (no designer file): side menu, library under it, one
-  page per section (Ctrl+1..4), kept alive so a section keeps running while another is shown; the window does not
+  page per section (Ctrl+1..5), kept alive so a section keeps running while another is shown; the window does not
   close while one is busy. Only one operation runs at a time (`OperationGate`, shared by the pages: sort/preview,
   near-duplicate search/move, video scan/compression, ffmpeg install), also across processes through a lock file in
   `%LocalAppData%\MediaDirectory\operation.lock` held open while one runs: another window or a headless run (exit code 3)
@@ -40,6 +40,8 @@ earliest). It does not recurse into subdirectories.
   Enter only starts a search), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
   scan with progress → tiles per group that filter the list, checked totals and disk space → compress with progress,
   time left and Cancel, the PC kept awake → result on the page with Try again for the ones not done),
+  `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why
+  and where Back would put it; Back to day folder, Keep here, Move to Recycle Bin, Open in Explorer, all equal buttons),
   `ThumbnailLoader` (background thumbnails, reusable) and `SettingsView`. Sizes are written at 96 DPI and scaled by the main window
   (`AutoScaleMode.Dpi`), so pages are created in its constructor; auto-sized buttons must use `GrowAndShrink`.
 - `MediaDirectory/AppSettings.cs` — the person's preferences in `%LocalAppData%\MediaDirectory\settings.json`
@@ -109,6 +111,15 @@ earliest). It does not recurse into subdirectories.
   Videos (`VideoSimilarity.cs`, `VideoFingerprint.cs`, Videos/Both on the page / `--similar-videos`): ffmpeg extracts 3 gray 72x72 frames (cache with its own version line)
   (15/50/85% of the length), hashed like photos in 8 orientations (cache `_video-similarity-cache.tsv`). A lesser copy has about the same
   length (+-2 s or 5%), distance <= 8 on every frame and dimensions or size >= 20% smaller. Same `_similar` folder and log.
+- `ReviewFolders.cs` — the Review folders page without its window. `Find` lists the media in the side folders at any depth
+  (other `_` folders are not entered), with the reason from the sort's run log (by name, also without a ` (2)` copy number)
+  or, for `_similar`, where the copy came from (`_similar-log.csv` next to it, matched by file name). Back: `_similar` copies
+  go back where they came from (unknown: not moved); the others to their day folder under the sorted folder, dated as the sort
+  does (Group by month followed). Keep here writes the name to `_reviewed.txt` in that folder (the page hides them except under
+  Reviewed). Move to Recycle Bin only where the drive has one (fixed local disk and `SHQueryRecycleBin`; never network or
+  removable drives), through `SHFileOperation` with undo and the "would delete for good" warning; seams `RecycleBinAvailable`
+  and `SendToRecycleBin`. Every action is logged to `_review-log.csv` in the folder looked at: opened before the first file
+  (unwritable: nothing happens), a row that fails moves its file back; nothing is ever overwritten.
 - `MediaMetadata.cs` — EXIF date, camera make/model and dimensions via MetadataExtractor.
 - `MediaDirectory/app.ico` — application icon (also used as the .exe icon via
   `ApplicationIcon` in the csproj).

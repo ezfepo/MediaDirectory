@@ -328,7 +328,7 @@ internal static partial class MediaOrganizer
     /// The folders a run created. When a move fails or is undone, the ones it left empty are removed again; a folder that
     /// was there before the run is never touched, even when it is empty.
     /// </summary>
-    private sealed class CreatedFolders
+    internal sealed class CreatedFolders
     {
         private readonly HashSet<string> _created = new(StringComparer.OrdinalIgnoreCase);
 

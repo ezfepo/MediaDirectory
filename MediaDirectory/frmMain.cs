@@ -11,6 +11,7 @@ internal sealed class frmMain : Form
     private const string SortKey = "sort";
     private const string NearKey = "near-duplicates";
     private const string CompressKey = "compress";
+    private const string ReviewKey = "review";
     private const string SettingsKey = "settings";
 
     private readonly AppSettings _settings;
@@ -30,6 +31,7 @@ internal sealed class frmMain : Form
     private readonly SortView _sort;
     private readonly NearDuplicatesView _near;
     private readonly CompressView _compress;
+    private readonly ReviewView _review;
     private readonly SettingsView _settingsView;
     private string _current = "";
 
@@ -56,6 +58,7 @@ internal sealed class frmMain : Form
         _sort = new SortView(settings, Save, gate);
         _near = new NearDuplicatesView(settings, Save, gate);
         _compress = new CompressView(settings, Save, gate);
+        _review = new ReviewView(settings, Save, gate);
         _settingsView = new SettingsView(settings, Save);
         _settingsView.Changed += (_, _) => SettingsChanged();
         _settingsView.AppearanceChanged += (_, _) => Theme.Switch(this, _settings.Appearance);
@@ -75,6 +78,7 @@ internal sealed class frmMain : Form
         nav.Controls.Add(AddSection(SortKey, "Sort new files", Theme.GlyphSort, _sort));
         nav.Controls.Add(AddSection(NearKey, "Near duplicates", Theme.GlyphCopies, _near));
         nav.Controls.Add(AddSection(CompressKey, "Compress videos", Theme.GlyphVideo, _compress));
+        nav.Controls.Add(AddSection(ReviewKey, "Review folders", Theme.GlyphReview, _review));
         var filler = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         nav.Controls.Add(filler);
         nav.Controls.Add(Theme.Line(Theme.Border));
@@ -132,7 +136,7 @@ internal sealed class frmMain : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        string? busy = _sort.IsBusy ? SortKey : _near.IsBusy ? NearKey : _compress.IsBusy ? CompressKey : null;
+        string? busy = _sort.IsBusy ? SortKey : _near.IsBusy ? NearKey : _compress.IsBusy ? CompressKey : _review.IsBusy ? ReviewKey : null;
         if (busy is not null && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
@@ -150,7 +154,7 @@ internal sealed class frmMain : Form
         base.OnFormClosing(e);
     }
 
-    /// <summary>Ctrl+1 to Ctrl+4 open the sections in menu order.</summary>
+    /// <summary>Ctrl+1 to Ctrl+5 open the sections in menu order.</summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         Keys key = keyData & Keys.KeyCode;
@@ -204,6 +208,7 @@ internal sealed class frmMain : Form
             SortKey => _sort.RunButton,
             NearKey => _near.RunButton,
             CompressKey => _compress.RunButton,
+            ReviewKey => _review.RunButton,
             _ => null,
         };
         _settings.LastSection = key;
@@ -216,6 +221,7 @@ internal sealed class frmMain : Form
         _sort.RefreshRecentFolders();
         _near.ApplySettings();
         _compress.ApplySettings();
+        _review.RefreshFolders();
     }
 
     private void ShowLibrary()
