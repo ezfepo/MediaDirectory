@@ -30,7 +30,7 @@ earliest). It does not recurse into subdirectories.
   only ever starts a read-only step (sort excepted), never a move.
 - `MediaDirectory/Views/` — the new UI pieces: `Theme` (colours, fonts, buttons), `Card`, `NavButton`, `ThinProgressBar`,
   `SortView` (choose → sorting with progress, counts per destination and the last moves, Cancel → result with links to
-  the folders and the run log; a preview shows the decisions in a list filtered by the tiles (as tall as the window allows), with Save the list (CSV with commas) and
+  the folders and the run log; a preview shows the decisions in a list filtered by the tiles (as tall as the window allows), with Save the list and
   Sort these files, and Enter never starts moving after a preview), `NearDuplicatesView` (folder, Pictures/Videos/Both and how
   close → search with progress and Cancel → every copy next to its keeper, ticked, filtered by kind, Move checked copies;
   Enter only starts a search), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
@@ -55,6 +55,8 @@ earliest). It does not recurse into subdirectories.
   back and stops the run with `LogFailed` (shown as a note). Folders a run creates are tracked (`CreatedFolders`): one left
   empty by a move that failed or was undone is removed again; folders that were there before are never touched. `RunAsync` is the same run with the old text messages (headless mode).
 - `MediaDirectory/ProgressEstimate.cs` — time left at the pace so far and durations in words.
+- `CsvField.cs` — every CSV uses `;` between fields; free texts (reasons, details, errors) never carry a `;` of their own
+  (it becomes `,`), and a field with `,`, `;`, a quote or a line break is quoted.
 - `Wording.cs` (counts and sizes in words) and `SortReport.cs` (notes and one-line summary of a sort) hold the page texts
   outside the forms; `CompressionResult` builds the compression result title, notes and the list for "Try again".
 - `DuplicateFinder.cs` + `HashCache.cs` — exact duplicates by size then SHA-256, with a persistent hash cache

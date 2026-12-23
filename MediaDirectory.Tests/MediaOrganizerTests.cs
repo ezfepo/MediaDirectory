@@ -113,7 +113,9 @@ public class MediaOrganizerTests
         await Run(Options(yearFolder));
 
         Assert.True(File.Exists(Path.Combine(yearFolder, "2021-06-06", "p.jpg")));
-        Assert.Contains("date outside the folder's year", File.ReadAllText(Path.Combine(yearFolder, MediaOrganizer.LogFileName)));
+        string log = Path.Combine(yearFolder, MediaOrganizer.LogFileName);
+        Assert.Contains("date outside the folder's year", File.ReadAllText(log));
+        Assert.All(File.ReadAllLines(log), line => Assert.Equal(3, line.Count(c => c == ';'))); // only the separators
     }
 
     [Fact]

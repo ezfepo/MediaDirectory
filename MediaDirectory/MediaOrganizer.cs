@@ -209,9 +209,9 @@ internal static partial class MediaOrganizer
 
                 try
                 {
-                    await log.WriteLineAsync(string.Join(';',
-                        Csv(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
-                        Csv(fileName), Csv(destination), Csv(reason)));
+                    await log.WriteLineAsync(string.Join(CsvField.Separator,
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                        CsvField.Of(fileName), CsvField.Of(destination), CsvField.Text(reason)));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -444,7 +444,7 @@ internal static partial class MediaOrganizer
         { IsFlyerOrMeme: true } when !metadata.HasCameraInfo => $"classifier: {classification}",
         // Only landscape screen shapes: portrait ones go to review (cropped real photos look like that too).
         { FaceCount: 0 } when SuspicionRules.LooksLikeScreenshot(metadata) && !SuspicionRules.IsPortrait(metadata) =>
-            $"screenshot shape ({metadata.Width}x{metadata.Height}); {classification}",
+            $"screenshot shape ({metadata.Width}x{metadata.Height}), {classification}",
         _ => null,
     };
 
@@ -541,7 +541,7 @@ internal static partial class MediaOrganizer
 
         summary.Dated++;
         string reason = dateNote ?? "earliest date";
-        return (dateFolder, classification is not null ? $"{reason}; {classification}" : reason, options.DryRun ? null : destinationPath);
+        return (dateFolder, classification is not null ? $"{reason}, {classification}" : reason, options.DryRun ? null : destinationPath);
     }
 
     /// <summary>
@@ -575,23 +575,17 @@ internal static partial class MediaOrganizer
         }
     }
 
-    /// <summary>
-    /// The decisions of a run (usually a preview) as CSV with commas, as Excel opens it in columns; a value with a comma,
-    /// a quote or a line break is quoted.
-    /// </summary>
+    /// <summary>The decisions of a run (usually a preview) as CSV, written like the run log.</summary>
     public static string MovesCsv(IEnumerable<SortMove> moves)
     {
-        var text = new StringBuilder("file,destination,reason").AppendLine();
+        var text = new StringBuilder("file;destination;reason").AppendLine();
         foreach (SortMove move in moves)
         {
-            text.AppendLine(string.Join(',', CommaCsv(move.FileName), CommaCsv(move.Destination), CommaCsv(move.Reason)));
+            text.AppendLine(string.Join(CsvField.Separator, CsvField.Of(move.FileName), CsvField.Of(move.Destination), CsvField.Text(move.Reason)));
         }
 
         return text.ToString();
     }
-
-    private static string CommaCsv(string value) =>
-        value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
 
     // Earliest of file timestamps, EXIF date and WhatsApp-style filename date. Intentional: any single
     // signal can be wrong on its own (see CLAUDE.md). Dates before 2000 are ignored (blank 1980 file
@@ -628,7 +622,7 @@ internal static partial class MediaOrganizer
             valid.Where(c => c.Date.Year == folderYear).ToList() is { Count: > 0 } inYear)
         {
             var chosen = inYear.MinBy(c => c.Date);
-            return (chosen.Date, $"date outside the folder's year ({earliest.Source} {earliest.Date:yyyy-MM-dd}); used {chosen.Source}");
+            return (chosen.Date, $"date outside the folder's year ({earliest.Source} {earliest.Date:yyyy-MM-dd}), used {chosen.Source}");
         }
 
         return (earliest.Date, null);
@@ -658,7 +652,4 @@ internal static partial class MediaOrganizer
 
     [GeneratedRegex(@"(?<!\d)(\d{8})-WA\d", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WhatsAppDateInName();
-
-    private static string Csv(string value) =>
-        value.IndexOfAny([';', '"', '\n', '\r']) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
 }

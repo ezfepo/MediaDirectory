@@ -19,6 +19,19 @@ public class CompressionRunTests
     private static VideoInfo Info(string path, long size, VideoState state = VideoState.Candidate, double seconds = 10) =>
         new(path, size, 1920, 1080, seconds, 30, 30, "aac", 6000, 1000, state, "h264");
 
+    [Fact]
+    public void The_compression_log_has_no_semicolon_inside_a_field()
+    {
+        using var dir = new TempFolder();
+        string log = dir.Combine("log.csv");
+
+        CompressionRun.Log(log, Info(@"D:\v\a.mp4", 1000), "failed", 0, "ffmpeg stopped; disk full");
+
+        string line = File.ReadAllLines(log).Last();
+        Assert.Equal(5, line.Count(c => c == ';'));
+        Assert.EndsWith(";\"ffmpeg stopped, disk full\"", line);
+    }
+
     [Theory]
     [InlineData("Candidate", true)]
     [InlineData("Convert", true)]

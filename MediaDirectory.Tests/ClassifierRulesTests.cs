@@ -21,7 +21,7 @@ public class ClassifierRulesTests
     [InlineData(0, 80, "camera", null)] // signs in a camera photo never send it out
     [InlineData(2, 300, "download", "classifier: 2 face(s), 300 text characters")]
     [InlineData(2, 100, "download", null)] // with faces it takes much more text
-    [InlineData(0, 0, "landscape screen", "screenshot shape (2400x1080); 0 face(s), 0 text characters")]
+    [InlineData(0, 0, "landscape screen", "screenshot shape (2400x1080), 0 face(s), 0 text characters")]
     [InlineData(0, 0, "portrait screen", null)] // portrait screen shapes go to review instead
     [InlineData(1, 0, "landscape screen", null)]
     [InlineData(0, 30, "download", null)] // the grey zone goes to review, not out

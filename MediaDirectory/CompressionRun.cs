@@ -163,7 +163,7 @@ internal static class CompressionRun
     public const string OriginalMovedReason = "The original is now in _originals and the new copy could not take its place: move it back by hand";
 
     /// <summary>The reason given when the video stayed as it was but its line in the compressed-originals list must be deleted.</summary>
-    public const string RecordLeftReason = "Not compressed; delete its line in _compressed-originals.tsv by hand";
+    public const string RecordLeftReason = "Not compressed, delete its line in _compressed-originals.tsv by hand";
 
     /// <summary>A reason a person can act on, from the exception <see cref="VideoCompressor.CompressAsync"/> threw.</summary>
     public static string Explain(Exception ex) => ex.Message switch
@@ -185,11 +185,10 @@ internal static class CompressionRun
     /// </summary>
     internal static void Log(string path, VideoInfo video, string result, long sizeAfter, string detail)
     {
-        static string Csv(string value) => $"\"{value.Replace("\"", "\"\"")}\"";
-
-        string line = string.Join(';',
+        string line = string.Join(CsvField.Separator,
             DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-            Csv(video.Path), Csv(result), video.Size, sizeAfter, Csv(detail)) + Environment.NewLine;
+            CsvField.Quoted(video.Path), CsvField.Quoted(CsvField.Clean(result)), video.Size, sizeAfter,
+            CsvField.Quoted(CsvField.Clean(detail))) + Environment.NewLine;
 
         foreach (string target in new[] { path, Path.ChangeExtension(path, null) + " (2).csv" })
         {

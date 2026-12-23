@@ -688,8 +688,15 @@ public class SimilarFinderTests
     [Theory]
     [InlineData("plain", "plain")]
     [InlineData("a;b", "\"a;b\"")]
+    [InlineData("a,b", "\"a,b\"")]
     [InlineData("say \"hi\"", "\"say \"\"hi\"\"\"")]
-    public void Csv_quotes_only_when_needed(string value, string expected) => Assert.Equal(expected, SimilarFinder.Csv(value));
+    public void Csv_quotes_only_when_needed(string value, string expected) => Assert.Equal(expected, CsvField.Of(value));
+
+    [Theory]
+    [InlineData("earliest date; 0 face(s), 0 text characters", "\"earliest date, 0 face(s), 0 text characters\"")]
+    [InlineData("could not read;locked", "\"could not read,locked\"")]
+    [InlineData("earliest date", "earliest date")]
+    public void A_free_text_never_has_a_semicolon_of_its_own(string value, string expected) => Assert.Equal(expected, CsvField.Text(value));
 
     [Theory]
     [InlineData("a/b/c.jpg", false)]

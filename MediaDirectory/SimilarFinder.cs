@@ -313,14 +313,11 @@ internal static class SimilarFinder
     internal static string Row(string keeper, string copy, int distance, long keeperSize, long copySize,
         int keeperWidth, int keeperHeight, int copyWidth, int copyHeight, string? destination)
     {
-        string row = string.Join(';', Csv(keeper), Csv(copy), distance.ToString(CultureInfo.InvariantCulture),
+        string row = string.Join(CsvField.Separator, CsvField.Of(keeper), CsvField.Of(copy), distance.ToString(CultureInfo.InvariantCulture),
             keeperSize.ToString(CultureInfo.InvariantCulture), copySize.ToString(CultureInfo.InvariantCulture),
             $"{keeperWidth}x{keeperHeight}", $"{copyWidth}x{copyHeight}");
-        return destination is null ? row : $"{row};{Csv(destination)}";
+        return destination is null ? row : $"{row}{CsvField.Separator}{CsvField.Of(destination)}";
     }
-
-    internal static string Csv(string value) =>
-        value.IndexOfAny([';', '"', '\n', '\r']) >= 0 ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
 
     private sealed record CachedImage(string Path, long Size, long LastWriteTicks, int Width, int Height, double Contrast, ulong[] Hashes, byte[] Detail)
     {

@@ -191,16 +191,22 @@ public class SortProgressTests
     }
 
     [Fact]
-    public void Moves_are_written_as_csv_with_commas_and_only_values_that_need_it_quoted()
+    public void Moves_are_written_with_semicolons_between_fields_and_none_inside_them()
     {
         string csv = MediaOrganizer.MovesCsv(
         [
-            new SortMove("a.jpg", "2020-05-05", SortDestination.DayFolder, "earliest date; faces: 1"),
-            new SortMove("b,c.jpg", "_review", SortDestination.Review, "no EXIF, \"low\" resolution"),
+            new SortMove("IMG-20250321-WA0011.jpg", "2025-03-21", SortDestination.DayFolder, "earliest date, 0 face(s), 0 text characters"),
+            new SortMove("b;c.jpg", "_review", SortDestination.Review, "no EXIF; \"low\" resolution"),
+            new SortMove("d.jpg", "2020-05-05", SortDestination.DayFolder, "earliest date"),
         ]);
 
         Assert.Equal(
-            ["file,destination,reason", "a.jpg,2020-05-05,earliest date; faces: 1", "\"b,c.jpg\",_review,\"no EXIF, \"\"low\"\" resolution\""],
+            [
+                "file;destination;reason",
+                "IMG-20250321-WA0011.jpg;2025-03-21;\"earliest date, 0 face(s), 0 text characters\"",
+                "\"b;c.jpg\";_review;\"no EXIF, \"\"low\"\" resolution\"",
+                "d.jpg;2020-05-05;earliest date",
+            ],
             csv.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
     }
 
