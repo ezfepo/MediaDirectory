@@ -91,6 +91,15 @@ internal sealed class SettingsView : UserControl
         videos.AddRow(Row(_ffmpeg, _checkFfmpeg, stretchFirst: false));
         right.Controls.Add(videos);
 
+        var about = new Card();
+        about.AddRow(Theme.HeadingLabel("About"));
+        about.AddRow(Theme.MutedLabel(AboutInfo.Line(AboutInfo.Version, AboutInfo.Built, Environment.Version), Theme.Small));
+        about.AddRow(Theme.MutedLabel($"Settings, the folder index and the operation lock are kept in {AppSettings.Folder}.", Theme.Small));
+        var openFolder = new LinkLabel { Text = "Open the settings folder", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+        openFolder.LinkClicked += (_, _) => OpenSettingsFolder();
+        about.AddRow(openFolder);
+        right.Controls.Add(about);
+
         Controls.Add(root);
         LoadValues();
 
@@ -223,18 +232,33 @@ internal sealed class SettingsView : UserControl
         }
     }
 
+    private void OpenSettingsFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppSettings.Folder);
+            System.Diagnostics.Process.Start("explorer.exe", $"\"{AppSettings.Folder}\"")?.Dispose();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(FindForm(), ex.Message, "Media Directory", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
     private async Task CheckFfmpegAsync()
     {
         _ffmpeg.ForeColor = Theme.Muted;
         _ffmpeg.Text = "Looking for ffmpeg...";
         _checkFfmpeg.Enabled = false;
-        bool found = await Task.Run(() =>
+        (bool found, string? version) = await Task.Run(() =>
         {
             FfmpegInstaller.RefreshPath();
-            return VideoCompressor.IsToolAvailable();
+            bool available = VideoCompressor.IsToolAvailable();
+            return (available, available ? AboutInfo.ReadFfmpegVersion() : null);
         });
         _ffmpeg.ForeColor = found ? Theme.Good : Theme.Warning;
-        _ffmpeg.Text = found ? "ffmpeg found" : "ffmpeg not found: Compress videos offers to install it";
+        _ffmpeg.Text = !found ? "ffmpeg not found: Compress videos offers to install it"
+            : version is null ? "ffmpeg found" : $"ffmpeg {version} found";
         _checkFfmpeg.Enabled = true;
     }
 }
