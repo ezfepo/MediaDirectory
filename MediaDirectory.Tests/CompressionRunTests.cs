@@ -134,6 +134,7 @@ public class CompressionRunTests
     [Theory]
     [InlineData("The new copy is not smaller than the original", "Already efficient: the new copy was not smaller")]
     [InlineData("The new copy does not match the original", "The new copy lost length or sound, so it was discarded")]
+    [InlineData("the compressed copy is missing part of the picture", "The new copy lost part of the picture, so it was discarded")]
     [InlineData("Not enough free disk space", "Not enough free disk space")]
     [InlineData("_originals already holds x.mp4", "An original with this name is already in _originals")]
     [InlineData("x.mp4 already exists", "Another file with the new name already exists")]

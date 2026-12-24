@@ -84,7 +84,9 @@ earliest). It does not recurse into subdirectories.
   `_compressed-originals.tsv` keeps them visible to the duplicate check. A row is written only once the original is in
   `_originals` (if it cannot be, the original goes back), taken out again when the swap fails and the original is back,
   and a file never matches the row of its own path: a row must never exist for an original still in the folder. When a
-  row cannot be taken out (list locked), the result says which line to delete by hand. Recording location and camera model
+  row cannot be taken out (list locked), the result says which line to delete by hand. A copy must keep the
+  whole picture (`KeepsPicture`: length of the picture stream and number of frames): ffmpeg can exit 0 with seconds of picture under
+  the full sound, which cut 14 library videos while only the file's length was compared. Recording location and camera model
   are kept, including from `.mov` sources. `CompressionRun` runs a list one by one (a failure is explained and the run goes
   on, Cancel stops the video in hand and keeps its original), reports a `CompressProgress` and writes
   `_mediadirectory-compression.csv` (to "… (2).csv" while that is locked).
