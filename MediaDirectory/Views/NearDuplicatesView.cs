@@ -492,7 +492,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             _gate.Report((double)p.Done / p.Total);
             _bar.Maximum = p.Total;
             _bar.Value = p.Done;
-            _timeLeft.Text = ProgressEstimate.Remaining(p.Done, p.Total, _stageClock!.Elapsed) is { } left
+            _timeLeft.Text = p.Remaining(_stageClock!.Elapsed) is { } left
                 ? ProgressEstimate.DescribeRemaining(left)
                 : "";
         }

@@ -18,4 +18,31 @@ public class AboutInfoTests
     [InlineData("", null)]
     public void The_ffmpeg_version_is_read_from_its_first_line(string output, string? expected) =>
         Assert.Equal(expected, AboutInfo.FfmpegVersion(output));
+
+    [Fact]
+    public void Ffmpeg_is_found_in_the_first_folder_of_the_path_that_has_it()
+    {
+        using var dir = new TempFolder();
+        string first = dir.Write("one/ffmpeg.exe", "x");
+        dir.Write("two/ffmpeg.exe", "x");
+        string path = $"{dir.Combine("none")};\"{dir.Combine("one")}\";;{dir.Combine("two")}";
+
+        Assert.Equal(Path.GetFullPath(first), Path.GetFullPath(AboutInfo.FindFfmpeg(path)!));
+        Assert.Null(AboutInfo.FindFfmpeg(dir.Combine("none")));
+        Assert.Null(AboutInfo.FindFfmpeg(null));
+    }
+
+    [Fact]
+    public void The_advice_says_where_ffmpeg_is_and_what_to_change()
+    {
+        string launcher = AboutInfo.FfmpegAdvice(@"C:\ProgramData\chocolatey\bin\ffmpeg.exe");
+        Assert.Contains("choco uninstall ffmpeg", launcher);
+        Assert.Contains(FfmpegInstaller.Command, launcher);
+
+        string direct = AboutInfo.FfmpegAdvice(@"C:\Tools\ffmpeg\bin\ffmpeg.exe");
+        Assert.Contains(@"C:\Tools\ffmpeg\bin\ffmpeg.exe", direct);
+        Assert.Contains("Nothing to change", direct);
+
+        Assert.Contains(FfmpegInstaller.Command, AboutInfo.FfmpegAdvice(null));
+    }
 }

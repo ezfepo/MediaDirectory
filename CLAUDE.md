@@ -43,7 +43,7 @@ earliest). It does not recurse into subdirectories.
   `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why,
   the thumbnail of the file it copies when that is still there (Copy of), and where Back would put it; Back to day folder, Keep here, Move to Recycle Bin, Open in Explorer, all equal buttons),
   `ActivityView` (Activity log: one line per run, newest first, its files beside it, Find a file across every log; reads only),
-  `ThumbnailLoader` (background thumbnails, reusable), `SettingsView` (with an About card: `AboutInfo`), `Taskbar` (the window's
+  `ThumbnailLoader` (background thumbnails, reusable), `SettingsView` (with an About card: `AboutInfo`, which also says where ffmpeg is and suggests replacing Chocolatey's slower launcher), `Taskbar` (the window's
   taskbar progress and flash, fed by `OperationGate`'s Started/ProgressChanged/Ended events, which the pages feed with `Report`
   and `ReportFailure`), `NavButton` (a count badge, used for the files waiting for review, a running percentage where an operation runs,
   and a dot where one ended out of sight) and `IShortcutPage` (Ctrl+F, F5, Esc per page; Ctrl+1..6 switch pages). A Windows contrast theme overrides
@@ -116,6 +116,11 @@ earliest). It does not recurse into subdirectories.
   Videos (`VideoSimilarity.cs`, `VideoFingerprint.cs`, Videos/Both on the page / `--similar-videos`): ffmpeg extracts 3 gray 72x72 frames (cache with its own version line)
   (15/50/85% of the length), hashed like photos in 8 orientations (cache `_video-similarity-cache.tsv`). A lesser copy has about the same
   length (+-2 s or 5%), distance <= 8 on every frame and dimensions or size >= 20% smaller. Same `_similar` folder and log.
+  Four videos are read at a time and the cache is saved every 2 minutes (`SaveEvery`; written aside and swapped in).
+- `GpuFrames.cs` — 8-bit H.265 frames are decoded by the graphics card (`-hwaccel d3d11va`, `GpuFrameGrabber` seam): few key frames
+  make them slow on the processor. The frames must be byte-identical, so the first 9 of each search are read both ways and one
+  difference turns the card off; what it cannot read goes to the processor. H.264 never uses it: measured on an Intel UHD, it
+  fails on Baseline and once returned a wrong picture without an error. One ffmpeg for the three frames was measured slower.
 - `ReviewFolders.cs` — the Review folders page without its window. `Find` lists the media in the side folders at any depth
   (other `_` folders, junctions and links are not entered), with the reason from the sort's run log (by name, also without a
   ` (2)` copy number) or, for `_similar`, where the copy came from and its kept file (`_similar-log.csv` next to it, matched by

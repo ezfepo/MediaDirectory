@@ -24,8 +24,15 @@ internal sealed record SimilarCandidate(
 /// <summary>What a near-duplicate search is doing.</summary>
 internal enum ScanStage { ReadingPictures, ComparingPictures, ReadingVideos, ComparingVideos }
 
-/// <summary>Progress of a near-duplicate search: <paramref name="Total"/> is 0 while the stage cannot be counted.</summary>
-internal sealed record ScanProgress(ScanStage Stage, int Done, int Total);
+/// <summary>
+/// Progress of a near-duplicate search: <paramref name="Total"/> is 0 while the stage cannot be counted.
+/// <paramref name="Remembered"/> of the done ones came from the cache at once.
+/// </summary>
+internal sealed record ScanProgress(ScanStage Stage, int Done, int Total, int Remembered = 0)
+{
+    /// <summary>Time left at the pace of the files really read: the remembered ones say nothing about the rest.</summary>
+    public TimeSpan? Remaining(TimeSpan elapsed) => ProgressEstimate.Remaining(Done - Remembered, Total - Remembered, elapsed);
+}
 
 internal sealed record SimilarSummary(int ImagesScanned, int Unreadable, IReadOnlyList<SimilarMatch> Matches, int Moved, int Failed);
 

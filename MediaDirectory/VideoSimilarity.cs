@@ -46,6 +46,12 @@ internal static class VideoSimilarity
     /// <summary>Extracts one <see cref="VideoFingerprint.FrameSide"/>-square gray frame at a time (in seconds). A seam so tests do not need ffmpeg.</summary>
     internal static Func<string, double, CancellationToken, Task<byte[]?>> FrameGrabber { get; set; } = GrabFrameAsync;
 
+    /// <summary>The same frame decoded by the graphics card, for <see cref="GpuFrames"/>; null when it cannot. A seam as well.</summary>
+    internal static Func<string, double, CancellationToken, Task<byte[]?>> GpuFrameGrabber { get; set; } = GrabGpuFrameAsync;
+
+    /// <summary>How often what was read is saved during a search, so a crash or a restart does not lose hours.</summary>
+    internal static TimeSpan SaveEvery { get; set; } = TimeSpan.FromMinutes(2);
+
     /// <summary>Two copies are as long as each other, give or take what re-encoding and trimming a frame or two changes.</summary>
     public static bool SameLength(double a, double b) => Math.Abs(a - b) <= Math.Max(2, 0.05 * Math.Max(a, b));
 
@@ -118,17 +124,29 @@ internal static class VideoSimilarity
         var fresh = new System.Collections.Concurrent.ConcurrentDictionary<string, CachedVideo>(StringComparer.OrdinalIgnoreCase);
         int done = 0;
         int unreadable = 0;
+        int remembered = 0;
+        var gpu = new GpuFrames();
+        var saving = new Lock();
+        var sinceSaved = Stopwatch.StartNew();
         scan?.Report(new ScanProgress(ScanStage.ReadingVideos, 0, files.Count));
 
         try
         {
-            await Parallel.ForEachAsync(files, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 3 }, async (path, ct) =>
+            await Parallel.ForEachAsync(files, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 4 }, async (path, ct) =>
             {
                 var file = new FileInfo(path);
                 CachedVideo? video;
                 try
                 {
-                    video = cache.TryGetValue(path, out CachedVideo? hit) && hit.Matches(file) ? hit : await ReadAsync(file, ct);
+                    if (cache.TryGetValue(path, out CachedVideo? hit) && hit.Matches(file))
+                    {
+                        video = hit;
+                        Interlocked.Increment(ref remembered);
+                    }
+                    else
+                    {
+                        video = await ReadAsync(file, gpu, ct);
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -147,7 +165,23 @@ internal static class VideoSimilarity
 
                 int n = Interlocked.Increment(ref done);
                 progress?.Report($"Reading videos: {n} of {files.Count}");
-                scan?.Report(new ScanProgress(ScanStage.ReadingVideos, n, files.Count));
+                scan?.Report(new ScanProgress(ScanStage.ReadingVideos, n, files.Count, Volatile.Read(ref remembered)));
+
+                if (saving.TryEnter())
+                {
+                    try
+                    {
+                        if (sinceSaved.Elapsed >= SaveEvery)
+                        {
+                            SaveCache(cachePath, cache, fresh);
+                            sinceSaved.Restart();
+                        }
+                    }
+                    finally
+                    {
+                        saving.Exit();
+                    }
+                }
             });
         }
         finally
@@ -183,7 +217,7 @@ internal static class VideoSimilarity
 
     private static string Row(VideoMatch m, string? destination) => SimilarFinder.Row(SimilarCandidate.From(m), destination);
 
-    private static async Task<CachedVideo?> ReadAsync(FileInfo file, CancellationToken token)
+    private static async Task<CachedVideo?> ReadAsync(FileInfo file, GpuFrames gpu, CancellationToken token)
     {
         VideoInfo info = await VideoCompressor.ProbeAsync(file.FullName, VideoCompressor.DefaultMbps, token);
         if (info.State == VideoState.Unreadable)
@@ -195,7 +229,7 @@ internal static class VideoSimilarity
         double contrast = 0;
         foreach (double position in VideoFingerprint.FramePositions)
         {
-            byte[]? gray = await FrameGrabber(file.FullName, info.Seconds * position, token);
+            byte[]? gray = await gpu.GrabAsync(info, info.Seconds * position, token);
             if (gray is null || gray.Length != VideoFingerprint.FrameSide * VideoFingerprint.FrameSide)
             {
                 return null;
@@ -209,11 +243,22 @@ internal static class VideoSimilarity
     }
 
     private static Task<byte[]?> GrabFrameAsync(string path, double seconds, CancellationToken token) =>
-        FfmpegOutput(
+        FfmpegOutput(FrameArguments(path, seconds, gpu: false), token);
+
+    private static Task<byte[]?> GrabGpuFrameAsync(string path, double seconds, CancellationToken token) =>
+        FfmpegOutput(FrameArguments(path, seconds, gpu: true), token);
+
+    /// <summary>With the card, the decoded frames stay in its memory and only the wanted one is copied out (hwdownload).</summary>
+    internal static List<string> FrameArguments(string path, double seconds, bool gpu)
+    {
+        string filter = $"scale={VideoFingerprint.FrameSide}:{VideoFingerprint.FrameSide}:flags=area,format=gray";
+        string[] card = gpu ? ["-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11"] : [];
+        return
         [
-            "-v", "error", "-ss", seconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", path, "-frames:v", "1",
-            "-vf", $"scale={VideoFingerprint.FrameSide}:{VideoFingerprint.FrameSide}:flags=area,format=gray", "-f", "rawvideo", "-",
-        ], token);
+            "-v", "error", .. card, "-ss", seconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", path, "-frames:v", "1",
+            "-vf", gpu ? "hwdownload,format=nv12," + filter : filter, "-f", "rawvideo", "-",
+        ];
+    }
 
     /// <summary>
     /// A frame of the video (one second in, or the first one for shorter videos) whose longest side is at most
@@ -365,19 +410,29 @@ internal static class VideoSimilarity
     private static void SaveCache(string path, Dictionary<string, CachedVideo> old, IReadOnlyDictionary<string, CachedVideo> fresh)
     {
         Dictionary<string, CachedVideo> merged = SimilarFinder.MergeCache(old, fresh);
+        string temporary = path + ".tmp"; // swapped in whole: a stop halfway leaves the list as it was
 
         try
         {
-            File.WriteAllLines(path, merged.Values.Select(c => string.Join('\t', c.Path,
+            File.WriteAllLines(temporary, merged.Values.Select(c => string.Join('\t', c.Path,
                 c.Size.ToString(CultureInfo.InvariantCulture), c.LastWriteTicks.ToString(CultureInfo.InvariantCulture),
                 c.Width.ToString(CultureInfo.InvariantCulture), c.Height.ToString(CultureInfo.InvariantCulture),
                 c.Seconds.ToString("R", CultureInfo.InvariantCulture), c.Contrast.ToString("0.##", CultureInfo.InvariantCulture),
                 string.Join('|', c.FrameHashes.Select(f => string.Join(',', f.Select(h => h.ToString(CultureInfo.InvariantCulture)))))))
                 .Prepend(CacheHeader));
+            File.Move(temporary, path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The cache is only a speed-up.
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (Exception again) when (again is IOException or UnauthorizedAccessException)
+            {
+                // Written over by the next save.
+            }
         }
     }
 }
