@@ -5,7 +5,7 @@ namespace MediaDirectory;
 /// <summary>
 /// The "Near duplicates" section. First a folder, pictures and/or videos and how close a copy must be; while searching,
 /// the progress; then every lesser copy next to the file it would be kept for, ticked, so the wrong ones can be unticked
-/// before anything moves to <c>_similar</c>. "Kept too" moves the file it would be kept for as well.
+/// before anything moves to <c>_similar</c>. "Move both" moves the file it would be kept for as well.
 /// Nothing is ever deleted.
 /// </summary>
 internal sealed class NearDuplicatesView : UserControl, IShortcutPage
@@ -14,7 +14,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private readonly OperationGate _gate;
     private const int ThumbLogical = 150;
     private const string MoveColumn = "Move";
-    private const string KeptTooColumn = "KeptToo";
+    private const string MoveBothColumn = "MoveBoth";
     private const string KeptColumn = "Kept";
     private const string CopyColumn = "Copy";
     private const string DetailsColumn = "Details";
@@ -339,7 +339,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _results.Controls.Add(summary, 0, 0);
 
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = MoveColumn, HeaderText = "Move copy" });
-        _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = KeptTooColumn, HeaderText = "Kept too" });
+        _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = MoveBothColumn, HeaderText = "Move both" });
         _grid.Columns.Add(new DataGridViewImageColumn { Name = KeptColumn, HeaderText = "Kept", ImageLayout = DataGridViewImageCellLayout.Zoom, ReadOnly = true });
         _grid.Columns.Add(new DataGridViewImageColumn { Name = CopyColumn, HeaderText = "Lesser copy", ImageLayout = DataGridViewImageCellLayout.Zoom, ReadOnly = true });
         _grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -374,13 +374,13 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
                 // The kept file only goes together with its copy.
                 DataGridViewRow row = _grid.Rows[e.RowIndex];
                 string column = _grid.Columns[e.ColumnIndex].Name;
-                if (column == KeptTooColumn && row.Cells[KeptTooColumn].Value is true)
+                if (column == MoveBothColumn && row.Cells[MoveBothColumn].Value is true)
                 {
                     row.Cells[MoveColumn].Value = true;
                 }
-                else if (column == MoveColumn && row.Cells[MoveColumn].Value is not true && row.Cells[KeptTooColumn].Value is true)
+                else if (column == MoveColumn && row.Cells[MoveColumn].Value is not true && row.Cells[MoveBothColumn].Value is true)
                 {
-                    row.Cells[KeptTooColumn].Value = false;
+                    row.Cells[MoveBothColumn].Value = false;
                 }
             }
 
@@ -390,7 +390,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         {
             if (e.KeyData == Keys.Space)
             {
-                ToggleSelected();
+                ToggleSelected(MoveColumn);
                 e.Handled = true;
             }
         };
@@ -610,8 +610,8 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private void ShowResults(NearDuplicateResult result, TimeSpan elapsed)
     {
         _intro.Text = result.Candidates.Count > 0
-            ? $"Searched {_root}. Untick the copies you want to keep where they are (Space does it too), then move the rest. " +
-              "Tick Kept too where neither file is worth keeping there."
+            ? $"Searched {_root}. Untick the copies you want to keep where they are, then move the rest. " +
+              "Tick Move both where neither file is worth keeping there. Keys: Space for Move copy, Enter for Move both."
             : $"Searched {_root}.";
         _running.Visible = false;
         _setupScroll.Visible = false;
@@ -636,7 +636,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _thumbnails.Clear();
         int thumb = LogicalToDeviceUnits(ThumbLogical);
         _grid.Columns[MoveColumn]!.Width = LogicalToDeviceUnits(88);
-        _grid.Columns[KeptTooColumn]!.Width = LogicalToDeviceUnits(76);
+        _grid.Columns[MoveBothColumn]!.Width = LogicalToDeviceUnits(88);
         _grid.Columns[KeptColumn]!.Width = _grid.Columns[CopyColumn]!.Width = thumb + LogicalToDeviceUnits(12);
         _grid.RowTemplate.Height = thumb + LogicalToDeviceUnits(12);
         _grid.Rows.Clear();
@@ -648,18 +648,18 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             if (SimilarityRules.IsInReviewedFolder(c.KeeperPath))
             {
                 // A text of its own: the column's empty value is an unticked box, which a text cell cannot show.
-                row.Cells[KeptTooColumn] = new DataGridViewTextBoxCell
+                row.Cells[MoveBothColumn] = new DataGridViewTextBoxCell
                 {
                     ValueType = typeof(string),
                     Value = "—",
                     ToolTipText = "Always kept: it is in a reviewed day folder",
                     Style = { Alignment = DataGridViewContentAlignment.MiddleCenter, NullValue = "" },
                 };
-                row.Cells[KeptTooColumn].ReadOnly = true;
+                row.Cells[MoveBothColumn].ReadOnly = true;
             }
             else
             {
-                row.Cells[KeptTooColumn].Value = false;
+                row.Cells[MoveBothColumn].Value = false;
             }
 
             row.Cells[DetailsColumn].Value = Describe(c);
@@ -709,7 +709,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private void Filter(bool? videos)
     {
         _grid.CurrentCell = null; // a hidden row cannot hold the current cell
-        _grid.ClearSelection(); // nor be ticked with Space without being seen
+        _grid.ClearSelection(); // nor be ticked from the keyboard without being seen
         foreach (DataGridViewRow row in _grid.Rows)
         {
             row.Visible = videos is null || ((SimilarCandidate)row.Tag!).IsVideo == videos;
@@ -784,12 +784,23 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     }
 
     /// <summary>
-    /// Space: ticks the selected rows, or unticks them when all of them are ticked. It is about "Kept too" when that is the
-    /// column the keyboard is on, and about "Move copy" from any other.
+    /// Enter in the list ticks "Move both". Taken here because the list keeps Enter to itself (it goes to the next row),
+    /// without a KeyDown, once a box was clicked. No button answers to Enter while the list is shown.
     /// </summary>
-    private void ToggleSelected()
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        string column = _grid.CurrentCell?.OwningColumn?.Name == KeptTooColumn ? KeptTooColumn : MoveColumn;
+        if (keyData == Keys.Enter && _grid.ContainsFocus)
+        {
+            ToggleSelected(MoveBothColumn);
+            return true;
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    /// <summary>Space ("Move copy") and Enter ("Move both"): ticks the selected rows, or unticks them when all are ticked.</summary>
+    private void ToggleSelected(string column)
+    {
         List<DataGridViewRow> rows = [.. _grid.SelectedRows.Cast<DataGridViewRow>().Where(r => r.Visible && !r.Cells[column].ReadOnly)];
         _grid.EndEdit(); // a box being edited would keep showing its old value
         bool value = !rows.All(r => r.Cells[column].Value is true);
@@ -816,7 +827,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
     /// <summary>What a row asks for: its copy, and the kept file when that is ticked too.</summary>
     private static SimilarCandidate Asked(DataGridViewRow row) =>
-        (SimilarCandidate)row.Tag! with { MoveKeeper = row.Cells[KeptTooColumn].Value is true };
+        (SimilarCandidate)row.Tag! with { MoveKeeper = row.Cells[MoveBothColumn].Value is true };
 
     private async Task MoveCheckedAsync()
     {

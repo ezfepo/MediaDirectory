@@ -44,8 +44,7 @@ Order: duplicates → classifier → doubtful → date folder.
 
 **Near duplicates** finds smaller or lower-quality copies of the same photo or video and shows each next to the
 file it would be kept for. The ticked copies move to `_similar`; nothing is deleted. Space ticks or
-unticks the selected rows. Where neither
-file is worth keeping, tick **Kept too**: the kept file moves to `_similar` with its copy. Files in reviewed day folders
+unticks **Move copy** in the selected rows, and Enter **Move both**, for when neither file is worth keeping: the kept file moves to `_similar` with its copy. Files in reviewed day folders
 (a description after the date) are never moved. **Review folders** can put them back or send them to the Recycle Bin.
 
 ## Compressing videos

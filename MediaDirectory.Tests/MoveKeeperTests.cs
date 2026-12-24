@@ -1,6 +1,6 @@
 namespace MediaDirectory.Tests;
 
-/// <summary>"Kept too" on the Near duplicates page: the kept file goes to _similar with its copies.</summary>
+/// <summary>"Move both" on the Near duplicates page: the kept file goes to _similar with its copies.</summary>
 public class MoveKeeperTests : IDisposable
 {
     private readonly TempFolder _temp = new();

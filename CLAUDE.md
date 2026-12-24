@@ -37,8 +37,8 @@ earliest). It does not recurse into subdirectories.
   the folders and the run log; a preview shows the decisions in a list filtered by the tiles (as tall as the window allows), with Save the list and
   Sort these files, and Enter never starts moving after a preview), `NearDuplicatesView` (folder, Pictures/Videos/Both and how
   close → search with progress and Cancel → every copy next to its keeper, ticked, filtered by kind, Move checked copies;
-  Enter only starts a search; Kept too, unticked at first, moves the kept file as well;
-  Space ticks or unticks the selected rows, in Kept too when on that column), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
+  Enter only starts a search; Move both, unticked at first, moves the kept file as well;
+  in the list, Space ticks or unticks Move copy and Enter Move both, for the selected rows), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
   scan with progress → tiles per group that filter the list, checked totals and disk space → compress with progress,
   time left and Cancel, the PC kept awake → result on the page with Try again for the ones not done),
   `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why,
@@ -113,7 +113,7 @@ earliest). It does not recurse into subdirectories.
   rebuilt). Both caches drop entries of files that are gone, and are saved even when a run is cancelled.
   `FindCopies` first finds near pairs in parallel (flat arrays), then walks the greedy keeper/copy rule; a test checks it against
   the plain every-keeper walk. A move is skipped when the keeper no longer exists.
-  `SimilarCandidate.MoveKeeper` (Kept too) moves the keeper after its copies, only if they all moved and never from a reviewed day
+  `SimilarCandidate.MoveKeeper` (Move both) moves the keeper after its copies, only if they all moved and never from a reviewed day
   folder; its log row has the same path as kept and copy (`IsKeeperRow`), and Review folders then lets both go to the Recycle Bin.
   A lesser copy needs a hash distance <= 6 AND dimensions or file size >= 20% smaller than its keeper AND the same shape
   (long/short side within 3%) AND a 12x12 gray `Detail` picture (also cached) whose correlation with the keeper's, in the orientation

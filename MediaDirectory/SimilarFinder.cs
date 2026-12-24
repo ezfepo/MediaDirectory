@@ -14,7 +14,7 @@ internal sealed record SimilarCandidate(
     string KeeperPath, string CopyPath, int Distance, long KeeperSize, long CopySize,
     int KeeperWidth, int KeeperHeight, int CopyWidth, int CopyHeight, bool IsVideo)
 {
-    /// <summary>"Kept too" on the page: the kept file is moved as well, once its copies were.</summary>
+    /// <summary>"Move both" on the page: the kept file is moved as well, once its copies were.</summary>
     public bool MoveKeeper { get; init; }
 
     /// <summary>The kept file as a file to move: its log row names it as both kept file and copy.</summary>
