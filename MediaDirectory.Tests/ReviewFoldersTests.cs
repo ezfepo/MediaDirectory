@@ -1,5 +1,6 @@
 namespace MediaDirectory.Tests;
 
+[Collection("RecycleBin")] // swaps the Recycle Bin seams
 public class ReviewFoldersTests : IDisposable
 {
     private readonly Func<string, bool> _realBin = ReviewFolders.RecycleBinAvailable;

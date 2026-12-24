@@ -5,7 +5,8 @@ namespace MediaDirectory;
 /// <summary>
 /// The "Near duplicates" section. First a folder, pictures and/or videos and how close a copy must be; while searching,
 /// the progress; then every lesser copy next to the file it would be kept for, ticked, so the wrong ones can be unticked
-/// before anything moves to <c>_similar</c>. Nothing is ever deleted.
+/// before anything moves to <c>_similar</c>. "Delete both" sends the selected rows' two files to the Recycle Bin: the
+/// selected ones, not the ticked ones, because every row starts ticked.
 /// </summary>
 internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 {
@@ -96,6 +97,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private readonly Button _newSearch = Theme.SecondaryButton("New search");
     private readonly Button _checkAll = Theme.SecondaryButton("Check all");
     private readonly Button _uncheckAll = Theme.SecondaryButton("Uncheck all");
+    private readonly Button _deleteBoth = Theme.SecondaryButton("Delete both");
     private readonly Button _move = Theme.PrimaryButton("Move");
     private readonly Button[] _buttons;
     private readonly FolderBrowserDialog _dialog = new();
@@ -143,7 +145,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         root.Controls.Add(Theme.Line(Theme.Border));
-        _buttons = [_cancel, _newSearch, _checkAll, _uncheckAll, _move, _find];
+        _buttons = [_cancel, _newSearch, _checkAll, _uncheckAll, _deleteBoth, _move, _find];
         var footer = new TableLayoutPanel { ColumnCount = _buttons.Length + 1, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.Controls.Add(_status, 0, 0);
@@ -189,6 +191,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _newSearch.Click += (_, _) => ShowSetup();
         _checkAll.Click += (_, _) => SetShownChecked(true);
         _uncheckAll.Click += (_, _) => SetShownChecked(false);
+        _deleteBoth.Click += async (_, _) => await DeleteBothAsync();
         _move.Click += async (_, _) => await MoveCheckedAsync();
         _showAll.LinkClicked += (_, _) => Filter(null);
         _showPictures.LinkClicked += (_, _) => Filter(false);
@@ -365,6 +368,17 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             }
         };
         _grid.CellValueChanged += (_, _) => UpdateChecked();
+        _grid.SelectionChanged += (_, _) => UpdateDeleteBoth();
+        _grid.KeyDown += (_, e) =>
+        {
+            if (e.KeyData == Keys.Space)
+            {
+                ToggleSelected();
+                e.Handled = true;
+            }
+        };
+        // The box itself ticks when Space is released: handled too, or it would undo the change.
+        _grid.KeyUp += (_, e) => e.Handled |= e.KeyData == Keys.Space;
         _listCard.AddRow(_grid);
         _listCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _results.Controls.Add(_listCard, 0, 1);
@@ -583,7 +597,8 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private void ShowResults(NearDuplicateResult result, TimeSpan elapsed)
     {
         _intro.Text = result.Candidates.Count > 0
-            ? $"Searched {_root}. Untick the copies you want to keep where they are, then move the rest."
+            ? $"Searched {_root}. Untick the copies you want to keep where they are (Space does it too), then move the rest. " +
+              "To delete a copy and its kept file, select the row and choose Delete both."
             : $"Searched {_root}.";
         _running.Visible = false;
         _setupScroll.Visible = false;
@@ -631,7 +646,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _listCard.Visible = result.Candidates.Count > 0;
         _resultLinks.Visible = mixed || result.Reports.Count > 0;
         Filter(null);
-        ShowButtons(result.Candidates.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _move] : [_newSearch]);
+        ShowButtons(result.Candidates.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _deleteBoth, _move] : [_newSearch]);
         UpdateChecked();
         UpdateAcceptButton();
     }
@@ -663,6 +678,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private void Filter(bool? videos)
     {
         _grid.CurrentCell = null; // a hidden row cannot hold the current cell
+        _grid.ClearSelection(); // nor be deleted without being seen
         foreach (DataGridViewRow row in _grid.Rows)
         {
             row.Visible = videos is null || ((SimilarCandidate)row.Tag!).IsVideo == videos;
@@ -719,7 +735,15 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             return;
         }
 
+        if (!_grid.Rows[e.RowIndex].Selected)
+        {
+            _grid.ClearSelection();
+            _grid.Rows[e.RowIndex].Selected = true;
+        }
+
         FileMenu.Fill(_pictureMenu, path);
+        _pictureMenu.Items.Add(new ToolStripSeparator());
+        _pictureMenu.Items.Add(DeleteBothText(SelectedRows().Count) + "...", null, async (_, _) => await DeleteBothAsync());
         _pictureMenu.Show(Cursor.Position);
     }
 
@@ -736,6 +760,18 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         UpdateChecked();
     }
 
+    /// <summary>Space: ticks the selected rows, or unticks them when all of them are ticked.</summary>
+    private void ToggleSelected()
+    {
+        List<DataGridViewRow> rows = SelectedRows();
+        _grid.EndEdit(); // a box being edited would keep showing its old value
+        bool value = !rows.All(r => r.Cells[MoveColumn].Value is true);
+        foreach (DataGridViewRow row in rows)
+        {
+            row.Cells[MoveColumn].Value = value;
+        }
+    }
+
     private List<DataGridViewRow> CheckedRows() =>
         [.. _grid.Rows.Cast<DataGridViewRow>().Where(r => r.Cells[MoveColumn].Value is true)];
 
@@ -747,6 +783,73 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         if (!_moving && _grid.Rows.Count > 0)
         {
             _status.Text = $"{count} of {_grid.Rows.Count} ticked. Unticked files stay where they are.";
+        }
+    }
+
+    private List<DataGridViewRow> SelectedRows() =>
+        [.. _grid.SelectedRows.Cast<DataGridViewRow>().Where(r => r.Visible).OrderBy(r => r.Index)];
+
+    private static string DeleteBothText(int pairs) => pairs > 1 ? $"Delete both ({pairs} rows)" : "Delete both";
+
+    private void UpdateDeleteBoth()
+    {
+        int count = _grid.SelectedRows.Count;
+        _deleteBoth.Text = DeleteBothText(count);
+        _deleteBoth.Enabled = count > 0 && !_moving;
+    }
+
+    /// <summary>Sends the copy and the kept file of each selected row to the Recycle Bin, after asking.</summary>
+    private async Task DeleteBothAsync()
+    {
+        List<SimilarCandidate> pairs = [.. SelectedRows().Select(r => (SimilarCandidate)r.Tag!)];
+        if (pairs.Count == 0 || _moving)
+        {
+            return;
+        }
+
+        using IDisposable? turn = _gate.TryStart("Deleting near duplicates", "Near duplicates");
+        if (turn is null)
+        {
+            MessageBox.Show(FindForm(), _gate.BusyMessage, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        string question = PairRecycler.Question(pairs, _grid.Rows.Cast<DataGridViewRow>().Select(r => (SimilarCandidate)r.Tag!));
+        if (MessageBox.Show(FindForm(), question, Product, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.OK)
+        {
+            return;
+        }
+
+        ReviewFolders.OwnerWindow = FindForm()?.Handle ?? IntPtr.Zero; // a question from Windows shows over this window
+        SetMoving(true);
+        _status.Text = "Moving to the Recycle Bin...";
+        try
+        {
+            string root = _root;
+            PairOutcome outcome = await Task.Run(() => PairRecycler.Recycle(root, pairs));
+            (_resultTitle.Text, _resultNotes.Text) = PairRecycler.Describe(outcome);
+        }
+        catch (Exception ex)
+        {
+            _gate.ReportFailure();
+            _resultTitle.Text = "Stopped by an error";
+            _resultNotes.Text = $"{ex.Message} What was done is in {ReviewFolders.LogFileName}.";
+        }
+        finally
+        {
+            _resultNotes.Visible = _resultNotes.Text.Length > 0;
+            // A row without one of its files has nothing left to compare or move: other copies of a deleted file stay where they are.
+            foreach (DataGridViewRow row in _grid.Rows.Cast<DataGridViewRow>().ToList())
+            {
+                var c = (SimilarCandidate)row.Tag!;
+                if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath))
+                {
+                    _grid.Rows.Remove(row);
+                }
+            }
+
+            ShowRowsLeft();
         }
     }
 
@@ -795,20 +898,27 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
                 _grid.Rows.Remove(row);
             }
 
-            SetMoving(false);
             bool any = moved.Count > 0 || File.Exists(Path.Combine(_root, SimilarFinder.LogFileName));
             _openSimilar.Visible = _openLog.Visible = any;
             _resultLinks.Visible = true;
-            _showLabel.Visible = _showAll.Visible = _showPictures.Visible = _showVideos.Visible = false;
-            Filter(null);
-            _listCard.Visible = _grid.Rows.Count > 0;
-            ShowButtons(_grid.Rows.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _move] : [_newSearch]);
-            UpdateChecked();
-            if (_grid.Rows.Count == 0)
-            {
-                _intro.Text = $"Searched {_root}.";
-                _status.Text = "No copies left to review.";
-            }
+            ShowRowsLeft();
+        }
+    }
+
+    /// <summary>The list after some rows were moved or deleted.</summary>
+    private void ShowRowsLeft()
+    {
+        SetMoving(false);
+        // Their counts are from the search, so they go once rows have left the list.
+        _showLabel.Visible = _showAll.Visible = _showPictures.Visible = _showVideos.Visible = false;
+        Filter(null);
+        _listCard.Visible = _grid.Rows.Count > 0;
+        ShowButtons(_grid.Rows.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _deleteBoth, _move] : [_newSearch]);
+        UpdateChecked();
+        if (_grid.Rows.Count == 0)
+        {
+            _intro.Text = $"Searched {_root}.";
+            _status.Text = "No copies left to review.";
         }
     }
 
@@ -818,6 +928,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         Cursor = moving ? Cursors.WaitCursor : Cursors.Default;
         _grid.Enabled = _checkAll.Enabled = _uncheckAll.Enabled = _newSearch.Enabled = !moving;
         _move.Enabled = !moving;
+        UpdateDeleteBoth();
     }
 
     private static void ShowReportLink(LinkLabel link, string? path)

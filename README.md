@@ -40,6 +40,15 @@ decision is appended to `_mediadirectory-log.csv` (file, destination, reason).
 
 Order: duplicates → classifier → doubtful → date folder.
 
+## Near duplicates
+
+**Near duplicates** finds smaller or lower-quality copies of the same photo or video and shows each next to the
+file it would be kept for. The ticked copies move to `_similar`; nothing is deleted. Space ticks or
+unticks the selected rows. To get rid of a photo in every
+version, select its row (Ctrl or Shift for several) and choose **Delete both**: the copy and the kept file go to the
+Recycle Bin, after a question, and only where Windows really keeps them there. Files in reviewed day folders (a
+description after the date) are never deleted. Each file is logged to `_review-log.csv`.
+
 ## Compressing videos
 
 **Compress videos...** opens a second window: pick a folder, **Scan**, and every video is listed with its

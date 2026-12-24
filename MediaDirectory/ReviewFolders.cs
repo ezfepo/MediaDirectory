@@ -408,11 +408,11 @@ internal static class ReviewFolders
         }
     }
 
-    private static string Row(string action, string from, string to) => string.Join(CsvField.Separator,
+    internal static string Row(string action, string from, string to) => string.Join(CsvField.Separator,
         DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), action, CsvField.Of(from), CsvField.Of(to));
 
     /// <summary>Opens the log for appending, writing its header when new; an IOException says nothing was done.</summary>
-    private static StreamWriter OpenLog(string root)
+    internal static StreamWriter OpenLog(string root)
     {
         string path = Path.Combine(root, LogFileName);
         StreamWriter? writer = null;
@@ -441,7 +441,7 @@ internal static class ReviewFolders
         }
     }
 
-    private static void DiscardLog(StreamWriter log)
+    internal static void DiscardLog(StreamWriter log)
     {
         try
         {
