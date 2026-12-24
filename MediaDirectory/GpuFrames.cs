@@ -15,6 +15,8 @@ internal sealed class GpuFrames
     /// <summary>Frames only the card could not read, before it is trusted, that show it does not work here.</summary>
     internal const int FailuresToGiveUp = 3;
 
+    private const int FrameLength = VideoFingerprint.FrameSide * VideoFingerprint.FrameSide;
+
     private readonly Lock _lock = new();
     private int _identical;
     private int _failures;
@@ -36,7 +38,7 @@ internal sealed class GpuFrames
         }
 
         byte[]? fromCard = await VideoSimilarity.GpuFrameGrabber(video.Path, seconds, token);
-        bool read = fromCard?.Length == VideoFingerprint.FrameSide * VideoFingerprint.FrameSide;
+        bool read = fromCard?.Length == FrameLength;
         lock (_lock)
         {
             if (read && !_off && _identical >= FramesToCheck)
@@ -46,7 +48,7 @@ internal sealed class GpuFrames
         }
 
         byte[]? frame = await VideoSimilarity.FrameGrabber(video.Path, seconds, token);
-        if (frame is not null) // otherwise the video is broken, which says nothing about the card
+        if (frame?.Length == FrameLength) // otherwise the video has no such frame (ffmpeg then writes nothing): not the card's fault
         {
             lock (_lock)
             {

@@ -114,12 +114,24 @@ public sealed class GpuFramesTests : IDisposable
     }
 
     [Fact]
-    public async Task A_broken_video_says_nothing_about_the_card()
+    public void Remembered_videos_do_not_count_for_the_time_left()
     {
-        Fake(() => null, () => null);
+        var progress = new ScanProgress(ScanStage.ReadingVideos, 4510, 11710, Remembered: 4410);
+
+        Assert.Equal(TimeSpan.FromSeconds(7200), progress.Remaining(TimeSpan.FromSeconds(100)));
+        Assert.Null(new ScanProgress(ScanStage.ReadingVideos, 4410, 11710, 4410).Remaining(TimeSpan.FromSeconds(100)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // past the end of the picture ffmpeg succeeds and writes nothing
+    public async Task A_broken_video_says_nothing_about_the_card(bool empty)
+    {
+        byte[]? nothing = empty ? [] : null;
+        Fake(() => nothing, () => nothing);
         var gpu = new GpuFrames();
 
-        Assert.Null(await Read(gpu, 10));
+        Assert.Equal(nothing, await Read(gpu, 10));
 
         Assert.False(gpu.IsOff);
     }

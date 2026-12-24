@@ -124,6 +124,7 @@ internal static class VideoSimilarity
         var fresh = new System.Collections.Concurrent.ConcurrentDictionary<string, CachedVideo>(StringComparer.OrdinalIgnoreCase);
         int done = 0;
         int unreadable = 0;
+        int remembered = 0;
         var gpu = new GpuFrames();
         var saving = new Lock();
         var sinceSaved = Stopwatch.StartNew();
@@ -137,7 +138,15 @@ internal static class VideoSimilarity
                 CachedVideo? video;
                 try
                 {
-                    video = cache.TryGetValue(path, out CachedVideo? hit) && hit.Matches(file) ? hit : await ReadAsync(file, gpu, ct);
+                    if (cache.TryGetValue(path, out CachedVideo? hit) && hit.Matches(file))
+                    {
+                        video = hit;
+                        Interlocked.Increment(ref remembered);
+                    }
+                    else
+                    {
+                        video = await ReadAsync(file, gpu, ct);
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -156,7 +165,7 @@ internal static class VideoSimilarity
 
                 int n = Interlocked.Increment(ref done);
                 progress?.Report($"Reading videos: {n} of {files.Count}");
-                scan?.Report(new ScanProgress(ScanStage.ReadingVideos, n, files.Count));
+                scan?.Report(new ScanProgress(ScanStage.ReadingVideos, n, files.Count, Volatile.Read(ref remembered)));
 
                 if (saving.TryEnter())
                 {
