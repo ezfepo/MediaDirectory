@@ -8,11 +8,12 @@ public sealed class ThumbnailLoaderTests : IDisposable
     private readonly Dictionary<string, TaskCompletionSource<Image?>> _reads = [];
     private readonly SynchronizationContext? _context = SynchronizationContext.Current;
     private readonly ThumbnailLoader _loader;
+    private bool _hold;
 
     public ThumbnailLoaderTests()
     {
         SynchronizationContext.SetSynchronizationContext(null); // what follows a read runs at once, on this thread
-        _loader = new ThumbnailLoader(20, (path, _, _, _) =>
+        _loader = new ThumbnailLoader(20, () => _hold, (path, _, _, _) =>
         {
             _started.Add(path);
             return (_reads[path] = new TaskCompletionSource<Image?>()).Task;
@@ -86,6 +87,34 @@ public sealed class ThumbnailLoaderTests : IDisposable
 
         _loader.Get("a", false);
         Assert.Equal("a", _started[^1]);
+    }
+
+    [Fact]
+    public void Nothing_is_loaded_ahead_while_an_operation_runs()
+    {
+        _hold = true;
+        _loader.Preload(Files("a", "b"));
+        _loader.Get("x", false);
+        Assert.Equal(["x"], _started);
+
+        _hold = false;
+        _loader.Continue();
+        Assert.Equal(["x", "a", "b"], _started);
+    }
+
+    [Fact]
+    public void Files_still_in_the_list_keep_their_picture()
+    {
+        _loader.Preload(Files("a", "b"));
+        Finish("a");
+        Finish("b");
+        Image a = _loader.Get("a", false);
+
+        _loader.KeepOnly(["a"]);
+
+        Assert.Same(a, _loader.Get("a", false));
+        _loader.Get("b", false);
+        Assert.Equal(["a", "b", "b"], _started);
     }
 
     private static IEnumerable<(string, bool)> Files(params string[] names) => names.Select(n => (n, false));

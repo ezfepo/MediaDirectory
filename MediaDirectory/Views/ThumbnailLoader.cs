@@ -15,6 +15,7 @@ internal sealed class ThumbnailLoader : IDisposable
     private readonly LinkedList<(string Path, bool IsVideo)> _wanted = new();
     private readonly Func<string, bool, int, CancellationToken, Task<Image?>> _read;
     private Queue<(string Path, bool IsVideo)> _ahead = new();
+    private readonly Func<bool> _holdAhead;
     private TaskCompletionSource? _idle;
     private int _running;
     private bool _paused;
@@ -28,10 +29,15 @@ internal sealed class ThumbnailLoader : IDisposable
     /// <summary>Most thumbnails loaded without being shown: each takes up to about 250 KB of memory.</summary>
     internal const int MostAhead = 1000;
 
+    /// <param name="holdAhead">
+    /// Whether nothing should be loaded ahead now, because an operation may be moving those files; <see cref="Continue"/>
+    /// goes on afterwards. What is on screen is loaded all the same.
+    /// </param>
     /// <param name="read">Reads one thumbnail off the UI thread, null when it cannot; tests pass their own.</param>
-    public ThumbnailLoader(int size, Func<string, bool, int, CancellationToken, Task<Image?>>? read = null)
+    public ThumbnailLoader(int size, Func<bool>? holdAhead = null, Func<string, bool, int, CancellationToken, Task<Image?>>? read = null)
     {
         _read = read ?? ReadAsync;
+        _holdAhead = holdAhead ?? (() => false);
         Size = size;
         _loadingImage = Placeholder("Loading...");
     }
@@ -61,7 +67,7 @@ internal sealed class ThumbnailLoader : IDisposable
     /// <summary>Loads these too, in this order, whenever nothing shown is waiting. Replaces what was asked for ahead before.</summary>
     public void Preload(IEnumerable<(string Path, bool IsVideo)> files)
     {
-        _ahead = new(files.Where(f => !_thumbnails.ContainsKey(f.Path)).Take(MostAhead));
+        _ahead = new(files.Where(f => !_thumbnails.ContainsKey(f.Path)).Distinct().Take(MostAhead));
         StartNext();
     }
 
@@ -84,6 +90,21 @@ internal sealed class ThumbnailLoader : IDisposable
     {
         _paused = false;
         StartNext();
+    }
+
+    /// <summary>Goes on loading ahead, once what held it is over.</summary>
+    public void Continue() => StartNext();
+
+    /// <summary>Drops the thumbnails of files that are not in the list any more; the others stay, with no "Loading...".</summary>
+    public void KeepOnly(IEnumerable<string> paths)
+    {
+        var kept = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in _thumbnails.Keys.Where(p => !kept.Contains(p)).ToArray())
+        {
+            _placeholders.Remove(_thumbnails[path]);
+            _thumbnails[path].Dispose();
+            _thumbnails.Remove(path);
+        }
     }
 
     /// <summary>Draws the "Loading..." and "Cannot show" pictures again in the current colours (after a change of look).</summary>
@@ -136,7 +157,7 @@ internal sealed class ThumbnailLoader : IDisposable
                 _wanted.RemoveLast();
                 Start(last.Value);
             }
-            else if (_ahead.TryDequeue(out (string Path, bool IsVideo) next))
+            else if (_ahead.Count > 0 && !_holdAhead() && _ahead.TryDequeue(out (string Path, bool IsVideo) next))
             {
                 Start(next);
             }

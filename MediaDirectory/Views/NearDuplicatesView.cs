@@ -697,7 +697,8 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
     private ThumbnailLoader CreateThumbnails()
     {
-        var loader = new ThumbnailLoader(LogicalToDeviceUnits(ThumbLogical));
+        var loader = new ThumbnailLoader(LogicalToDeviceUnits(ThumbLogical), () => _gate.Running is not null);
+        _gate.Ended += (_, _) => loader.Continue();
         loader.Loaded += (_, _) => _grid.Invalidate();
         return loader;
     }
