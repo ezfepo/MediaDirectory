@@ -88,8 +88,10 @@ earliest). It does not recurse into subdirectories.
   `_originals` (if it cannot be, the original goes back), taken out again when the swap fails and the original is back,
   and a file never matches the row of its own path: a row must never exist for an original still in the folder. When a
   row cannot be taken out (list locked), the result says which line to delete by hand. A copy must keep the
-  whole picture (`KeepsPicture`: length of the picture stream and number of frames): ffmpeg can exit 0 with seconds of picture under
-  the full sound, which cut 14 library videos while only the file's length was compared. Recording location and camera model
+  whole picture (`KeepsPicture`: length of the picture stream): ffmpeg can exit 0 with seconds of picture under
+  the full sound, which cut 14 library videos while only the file's length was compared. `StreamTimes` then lists every packet's
+  time in both files and rejects a copy with a hole of about a second in picture or sound, whatever the video's length and
+  container; packets marked `D` (hidden by a trim) do not count, and frames are only counted when the original's container does. Recording location and camera model
   are kept, including from `.mov` sources. `CompressionRun` runs a list one by one (a failure is explained and the run goes
   on, Cancel stops the video in hand and keeps its original), reports a `CompressProgress` and writes
   `_mediadirectory-compression.csv` (to "… (2).csv" while that is locked).

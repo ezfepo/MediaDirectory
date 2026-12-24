@@ -173,6 +173,7 @@ internal static class CompressionRun
         var m when m.Contains("not smaller") => "Already efficient: the new copy was not smaller",
         var m when m.Contains("does not match") => "The new copy lost length or sound, so it was discarded",
         var m when m.Contains("missing part of the picture") => "The new copy lost part of the picture, so it was discarded",
+        var m when m.Contains("missing part of the sound") => "The new copy lost part of the sound, so it was discarded",
         var m when m.Contains("disk space") => "Not enough free disk space",
         var m when m.Contains("already holds") => "An original with this name is already in _originals",
         var m when m.Contains("already exists") => "Another file with the new name already exists",

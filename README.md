@@ -77,8 +77,8 @@ hardware encoder when available (`libx265` otherwise, much slower).
 - The target is 6 Mbps for 1080p (adjustable), 3 for 720p, 1.8 below that, 10 for 1440p, 16 for 4K, and
   50% more for real high-frame-rate video. Videos that would shrink by less than 25% and HDR videos are skipped.
 - Each original is moved to `_originals` inside the scanned folder and the copy takes its place with the same
-  file timestamps (`.avi`, `.mpg` and `.3gp` become `.mp4`). The copy is rejected if its duration, audio,
-  picture length or number of frames does not match, or if it is not smaller. Space is freed only when you delete `_originals` yourself.
+  file timestamps (`.avi`, `.mpg` and `.3gp` become `.mp4`). The copy is rejected if its duration does
+  not match, if a second or more of picture or sound is missing anywhere, or if it is not smaller. Space is freed only when you delete `_originals` yourself.
 - The size and SHA-256 of each original go to `_compressed-originals.tsv` in the Library folder, so importing
   the same original again is still reported as a duplicate.
 
