@@ -30,8 +30,8 @@ internal sealed record SimilarCandidate(
         m.Keeper.Width, m.Keeper.Height, m.Copy.Width, m.Copy.Height, IsVideo: true);
 }
 
-/// <summary>What a near-duplicate search is doing.</summary>
-internal enum ScanStage { ReadingPictures, ComparingPictures, ReadingVideos, ComparingVideos }
+/// <summary>What a search of the Near duplicates page is doing.</summary>
+internal enum ScanStage { ReadingPictures, ComparingPictures, ReadingVideos, ComparingVideos, CheckingExactCopies, ReadingContent }
 
 /// <summary>
 /// Progress of a near-duplicate search: <paramref name="Total"/> is 0 while the stage cannot be counted.
@@ -200,27 +200,10 @@ internal static class SimilarFinder
                     continue;
                 }
 
-                try
-                {
-                    log.WriteLine(Row(c, destination));
-                    log.Flush();
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // Closed without writing what is left of the row: if the error passes, the log must not claim this move.
-                    DiscardLog(log);
-                    log = null;
-                    try
-                    {
-                        File.Move(destination, c.CopyPath); // back where it was, so no move goes unrecorded
-                    }
-                    catch (Exception undo) when (undo is IOException or UnauthorizedAccessException)
-                    {
-                        throw new IOException($"Could not write {LogFileName}, and {c.CopyPath} could not be moved back: it is at {destination}.", ex);
-                    }
-
-                    throw new IOException($"Could not write {LogFileName}; {c.CopyPath} was left where it was.", ex);
-                }
+                StreamWriter opened = log;
+                log = null; // closed already if the row fails
+                MoveLog.WriteOrUndo(opened, Row(c, destination), c.CopyPath, destination, LogFileName);
+                log = opened;
 
                 moved++;
                 gone.Add(c.CopyPath);
@@ -243,48 +226,11 @@ internal static class SimilarFinder
         return (moved, failed);
     }
 
-    /// <summary>Closes the log's file without flushing the writer, so a half-written row is dropped.</summary>
-    private static void DiscardLog(StreamWriter log)
-    {
-        try
-        {
-            log.BaseStream.Dispose();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
-
-    /// <summary>Opens the move log for appending (writing its header when it is new).</summary>
     private static StreamWriter OpenLog(string root)
     {
-        string path = Path.Combine(root, LogFileName);
-        StreamWriter? writer = null;
-        try
-        {
-            Directory.CreateDirectory(root);
-            bool isNew = !File.Exists(path) || new FileInfo(path).Length == 0;
-            // Unbuffered: a row that fails is not kept in memory to be written later, after its file was moved back.
-            var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 1);
-            // A buffer far longer than any row: each row reaches the file in one write, never half of it.
-            writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew), bufferSize: 65536);
-            if (isNew)
-            {
-                writer.WriteLine("kept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions;moved_to");
-                writer.Flush();
-            }
-
-            return writer;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            if (writer is not null)
-            {
-                DiscardLog(writer); // not left open until the garbage collector finds it
-            }
-
-            throw new IOException($"Nothing was moved: {LogFileName} cannot be written (is it open in another program?).", ex);
-        }
+        Directory.CreateDirectory(root);
+        return MoveLog.Open(Path.Combine(root, LogFileName),
+            "kept;copy;distance;kept_size;copy_size;kept_dimensions;copy_dimensions;moved_to", "Nothing was moved");
     }
 
     /// <summary>Report of the matches that were found, for the dry run (nothing is moved).</summary>

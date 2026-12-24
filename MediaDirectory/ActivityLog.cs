@@ -3,7 +3,7 @@ using System.Globalization;
 namespace MediaDirectory;
 
 /// <summary>Which page wrote a log.</summary>
-internal enum ActivityKind { Sort, NearDuplicates, Compress, Review }
+internal enum ActivityKind { Sort, NearDuplicates, Compress, Review, SetAside }
 
 /// <summary>
 /// One row of a log: <see cref="File"/> (a name for Sort, a path for the others), where it went (<see cref="To"/>: a day
@@ -31,7 +31,7 @@ internal sealed record ActivityRun(ActivityKind Kind, string LogPath, DateTime S
 
 /// <summary>
 /// The Activity log page without its window: reads the logs the other pages leave in each folder (Sort's run log, the
-/// near-duplicate move log, the compression log, the review log) and groups their rows into runs. It only reads.
+/// near-duplicate move logs, the compression log, the review log) and groups their rows into runs. It only reads.
 /// </summary>
 internal static class ActivityLog
 {
@@ -40,7 +40,7 @@ internal static class ActivityLog
 
     public static string KindText(ActivityKind kind) => kind switch
     {
-        ActivityKind.NearDuplicates => "Near duplicates",
+        ActivityKind.NearDuplicates or ActivityKind.SetAside => "Near duplicates", // the page that wrote it
         _ => kind.ToString(),
     };
 
@@ -69,6 +69,7 @@ internal static class ActivityLog
     {
         var n when n == MediaOrganizer.LogFileName => ActivityKind.Sort,
         var n when n == SimilarFinder.LogFileName => ActivityKind.NearDuplicates,
+        var n when n == SetAside.LogFileName => ActivityKind.SetAside,
         var n when n == ReviewFolders.LogFileName => ActivityKind.Review,
         var n when n.StartsWith(System.IO.Path.GetFileNameWithoutExtension(CompressionRun.LogFileName), StringComparison.Ordinal) => ActivityKind.Compress,
         _ => null,
@@ -103,6 +104,8 @@ internal static class ActivityLog
                     new(written, kind, path, f[1], f[7], SimilarFinder.IsKeeperRow(f) ? SimilarFinder.KeeperMovedReason : $"smaller copy of {System.IO.Path.GetFileName(f[0])}") { Path = f[7] },
                 ActivityKind.Compress when f.Length >= 6 && Date(f[0]) is { } when =>
                     new(when, kind, path, f[1], f[1], f[2], Number(f[3]), Number(f[4])) { Path = f[1] },
+                ActivityKind.SetAside when f.Length >= 5 && Date(f[0]) is { } when =>
+                    new(when, kind, path, f[1], f[2], f[3]) { Path = f[2] },
                 ActivityKind.Review when f.Length >= 4 && Date(f[0]) is { } when =>
                     new(when, kind, path, f[2], f[3], f[1]) { Path = f[3].Length > 0 ? f[3] : null },
                 _ => null,
@@ -168,6 +171,12 @@ internal static class ActivityLog
                     return (copies == 1 ? "1 copy" : $"{copies} copies") +
                         (keepers > 0 ? $" and {Wording.Plural(keepers, "kept file")}" : "") + $" moved to {SimilarFinder.SimilarFolder}";
                 }
+
+            case ActivityKind.SetAside:
+                return $"{Wording.Plural(e.Count, "file")}: " + string.Join(", ", e
+                    .GroupBy(x => Path.GetFileName(Path.GetDirectoryName(x.To)) ?? "", StringComparer.OrdinalIgnoreCase)
+                    .OrderByDescending(g => g.Count())
+                    .Select(g => $"{g.Count()} to {g.Key}"));
 
             case ActivityKind.Compress:
                 {

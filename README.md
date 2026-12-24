@@ -47,6 +47,21 @@ file it would be kept for. The ticked copies move to `_similar`; nothing is dele
 unticks **Move copy** in the selected rows, and Enter **Move both**, for when neither file is worth keeping: the kept file moves to `_similar` with its copy. Files in reviewed day folders
 (a description after the date) are never moved. **Review folders** can put them back or send them to the Recycle Bin.
 
+**Look for** adds three more searches of folders that are already sorted, all off at first:
+
+| Option | What it finds | Goes to |
+| --- | --- | --- |
+| Exact copies | the same file twice, byte for byte | `_duplicates` |
+| Memes and flyers | pictures full of text without camera data, and WhatsApp's own promotions | `_memes_and_flyers` |
+| Doubtful files | pictures and WhatsApp videos with some text, screenshots, stickers | `_review` |
+
+Each kind has its own list; its tile shows it, and the button moves only the ticked files of the list shown. Copies start
+ticked. Memes and doubtful files start unticked, because invitations and photos of signs look the same to the search.
+Every move is written to `_library-log.csv`, so **Review folders** puts a file back exactly where it was.
+
+The first search for memes or doubtful files reads the text and faces of every picture, which can take hours in a big
+library. It is remembered in `_content-cache.tsv` (also after Cancel), so the next ones only read new files.
+
 ## Compressing videos
 
 **Compress videos...** opens a second window: pick a folder, **Scan**, and every video is listed with its

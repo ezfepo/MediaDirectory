@@ -3,9 +3,10 @@ using System.Diagnostics;
 namespace MediaDirectory;
 
 /// <summary>
-/// The "Near duplicates" section. First a folder, pictures and/or videos and how close a copy must be; while searching,
-/// the progress; then every lesser copy next to the file it would be kept for, ticked, so the wrong ones can be unticked
-/// before anything moves to <c>_similar</c>. "Move both" moves the file it would be kept for as well.
+/// The "Near duplicates" section. First a folder, what to look for (lesser copies, exact copies, memes, doubtful files) in
+/// pictures and/or videos, and how close a copy must be; while searching, the progress; then a list per kind, chosen with the
+/// tiles. Lesser copies show next to the file they would be kept for, ticked, so the wrong ones can be unticked
+/// before anything moves to <c>_similar</c>; the other kinds are in a <see cref="FoundGrid"/>, each with its own folder. "Move both" moves the file it would be kept for as well.
 /// Nothing is ever deleted.
 /// </summary>
 internal sealed class NearDuplicatesView : UserControl, IShortcutPage
@@ -36,6 +37,11 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         Margin = new Padding(0, 2, 8, 0),
     };
     private readonly Button _browse = Theme.SecondaryButton("Browse...");
+    private readonly CheckBox _lesser = SortView.OptionCheck("Lesser copies");
+    private readonly CheckBox _exact = SortView.OptionCheck("Exact copies");
+    private readonly CheckBox _memes = SortView.OptionCheck("Memes and flyers");
+    private readonly CheckBox _doubtful = SortView.OptionCheck("Doubtful files");
+    private readonly Card _matching = new();
     private readonly RadioButton _pictures = MediaChoice("Pictures");
     private readonly RadioButton _videos = MediaChoice("Videos");
     private readonly RadioButton _both = MediaChoice("Both");
@@ -64,6 +70,9 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private readonly LinkLabel _openVideoReport = ResultLink(NearDuplicateSearch.ReportLinkText(VideoSimilarity.ReportFileName));
     private readonly LinkLabel _openSimilar = ResultLink($"Open {SimilarFinder.SimilarFolder}");
     private readonly LinkLabel _openLog = ResultLink("Open the move log");
+    private readonly TableLayoutPanel _tilesRow = new() { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty };
+    private readonly Dictionary<FindKind, CountTile> _tiles = Enum.GetValues<FindKind>().ToDictionary(k => k, k => new CountTile(LibrarySearch.Title(k)));
+    private readonly FoundGrid _files = new();
     private readonly Card _listCard = new() { AutoSize = false, Dock = DockStyle.Fill, Padding = new Padding(4) };
     private readonly DataGridView _grid = new()
     {
@@ -94,7 +103,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         ForeColor = Theme.Muted,
         Font = Theme.Small,
     };
-    private readonly Button _find = Theme.PrimaryButton("Find near duplicates");
+    private readonly Button _find = Theme.PrimaryButton("Search");
     private readonly Button _cancel = Theme.SecondaryButton("Cancel");
     private readonly Button _newSearch = Theme.SecondaryButton("New search");
     private readonly Button _checkAll = Theme.SecondaryButton("Check all");
@@ -111,6 +120,10 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private bool? _ffmpegFound;
     private string _root = "";
     private NearDuplicateMedia _searched;
+    private FindKind _kind;
+    private bool _mixed;
+    private HashSet<FindKind> _searchedKinds = [];
+    private List<FoundFile> _found = [];
     private Stopwatch? _stageClock;
     private ScanStage? _stage;
 
@@ -177,6 +190,25 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             };
         }
 
+        foreach ((CheckBox box, Action<bool> set) in new (CheckBox, Action<bool>)[]
+        {
+            (_lesser, v => _settings.FindLesserCopies = v), (_exact, v => _settings.FindExactCopies = v),
+            (_memes, v => _settings.FindMemes = v), (_doubtful, v => _settings.FindDoubtful = v),
+        })
+        {
+            box.CheckedChanged += (_, _) =>
+            {
+                Store(() => set(box.Checked));
+                ShowKinds();
+            };
+        }
+
+        foreach ((FindKind kind, CountTile tile) in _tiles)
+        {
+            tile.Show.LinkClicked += (_, _) => ShowKind(kind);
+        }
+
+        _files.TicksChanged += (_, _) => UpdateChecked();
         _distance.ValueChanged += (_, _) => Store(() => _settings.NearDuplicateMaxDistance = (int)_distance.Value);
         _difference.ValueChanged += (_, _) => Store(() => _settings.NearDuplicateMinDifferencePercent = (int)_difference.Value);
         _resetMatching.LinkClicked += (_, _) =>
@@ -192,14 +224,14 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _newSearch.Click += (_, _) => ShowSetup();
         _checkAll.Click += (_, _) => SetShownChecked(true);
         _uncheckAll.Click += (_, _) => SetShownChecked(false);
-        _move.Click += async (_, _) => await MoveCheckedAsync();
+        _move.Click += async (_, _) => await (_kind == FindKind.LesserCopies ? MoveCheckedAsync() : MoveFoundAsync());
         _showAll.LinkClicked += (_, _) => Filter(null);
         _showPictures.LinkClicked += (_, _) => Filter(false);
         _showVideos.LinkClicked += (_, _) => Filter(true);
         _openPictureReport.LinkClicked += (_, _) => OpenReport(_openPictureReport);
         _openVideoReport.LinkClicked += (_, _) => OpenReport(_openVideoReport);
-        _openSimilar.LinkClicked += (_, _) => OpenWithShell(Path.Combine(_root, SimilarFinder.SimilarFolder));
-        _openLog.LinkClicked += (_, _) => OpenWithShell(Path.Combine(_root, SimilarFinder.LogFileName));
+        _openSimilar.LinkClicked += (_, _) => OpenWithShell(Path.Combine(_root, LibrarySearch.FolderOf(_kind)));
+        _openLog.LinkClicked += (_, _) => OpenWithShell(Path.Combine(_root, MoveLogName));
         VisibleChanged += async (_, _) =>
         {
             if (Visible)
@@ -242,11 +274,28 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         return true;
     }
 
-    /// <summary>The button Enter presses: only "Find near duplicates". Moving files always needs a click.</summary>
+    /// <summary>The button Enter presses: only "Search". Moving files always needs a click.</summary>
     public Button? RunButton => !IsBusy && _setupScroll.Visible ? _find : null;
 
     private NearDuplicateMedia SelectedMedia =>
         _videos.Checked ? NearDuplicateMedia.Videos : _both.Checked ? NearDuplicateMedia.Both : NearDuplicateMedia.Pictures;
+
+    /// <summary>What is ticked to look for.</summary>
+    private HashSet<FindKind> SelectedKinds =>
+    [
+        .. new[] { (_lesser, FindKind.LesserCopies), (_exact, FindKind.ExactCopies), (_memes, FindKind.Memes), (_doubtful, FindKind.Doubtful) }
+            .Where(k => k.Item1.Checked).Select(k => k.Item2),
+    ];
+
+    private string MoveLogName => _kind == FindKind.LesserCopies ? SimilarFinder.LogFileName : SetAside.LogFileName;
+
+    /// <summary>What only counts for some of the kinds, and no search without any.</summary>
+    private void ShowKinds()
+    {
+        _matching.Visible = _lesser.Checked;
+        _find.Enabled = SelectedKinds.Count > 0;
+        ShowFfmpegWarning();
+    }
 
     /// <summary>Shows the stored options, which may have changed in Settings.</summary>
     public void ApplySettings()
@@ -257,6 +306,10 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
 
         _loading = true;
+        _lesser.Checked = _settings.FindLesserCopies;
+        _exact.Checked = _settings.FindExactCopies;
+        _memes.Checked = _settings.FindMemes;
+        _doubtful.Checked = _settings.FindDoubtful;
         _distance.Value = _settings.NearDuplicateMaxDistance;
         _difference.Value = _settings.NearDuplicateMinDifferencePercent;
         (_settings.NearDuplicateMedia switch
@@ -273,7 +326,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             .Distinct(StringComparer.OrdinalIgnoreCase)]);
         _folder.Text = text;
         _loading = false;
-        ShowFfmpegWarning();
+        ShowKinds();
     }
 
     private void BuildSetup()
@@ -291,6 +344,20 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             "(a description after the date) are always kept.", Theme.Small));
         _setup.Controls.Add(folderCard);
 
+        var kinds = new Card();
+        kinds.AddRow(new Label { Text = "Look for", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 2) });
+        kinds.AddRow(SortView.OptionRow(_lesser, "Smaller versions of the same photo or video, such as WhatsApp's", SimilarFinder.SimilarFolder));
+        kinds.AddRow(Theme.Line(Theme.Separator));
+        kinds.AddRow(SortView.OptionRow(_exact, "The same file twice, byte for byte", MediaOrganizer.DuplicatesFolder));
+        kinds.AddRow(Theme.Line(Theme.Separator));
+        kinds.AddRow(SortView.OptionRow(_memes, "Pictures full of text and WhatsApp's own promotions", MediaOrganizer.ClassifiedFolder));
+        kinds.AddRow(Theme.Line(Theme.Separator));
+        kinds.AddRow(SortView.OptionRow(_doubtful, "Pictures and WhatsApp videos with some text, screenshots, stickers", MediaOrganizer.ReviewFolder));
+        kinds.AddRow(Theme.MutedLabel(
+            "The first search for memes or doubtful files can take hours in a big library. What was read is remembered, so the next ones only " +
+            "read new files.", Theme.Small));
+        _setup.Controls.Add(kinds);
+
         var mediaCard = new Card();
         mediaCard.AddRow(new Label { Text = "Look at", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 2) });
         var choices = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
@@ -301,15 +368,14 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         mediaCard.AddRow(_ffmpegWarning);
         _setup.Controls.Add(mediaCard);
 
-        var matching = new Card();
-        matching.AddRow(new Label { Text = "How close a copy must be", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
-        matching.AddRow(NumberRow("Max. hash distance (0-20; higher finds more, and more mistakes)", _distance));
-        matching.AddRow(NumberRow("Min. difference in size or dimensions (%)", _difference));
-        matching.AddRow(Theme.MutedLabel(
+        _matching.AddRow(new Label { Text = "How close a lesser copy must be", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
+        _matching.AddRow(NumberRow("Max. hash distance (0-20; higher finds more, and more mistakes)", _distance));
+        _matching.AddRow(NumberRow("Min. difference in size or dimensions (%)", _difference));
+        _matching.AddRow(Theme.MutedLabel(
             "A copy looks the same but is smaller, such as the WhatsApp version of a camera photo, even turned or mirrored. " +
             "Shots of one burst and nearly plain pictures (black, blank) are never copies.", Theme.Small));
-        matching.AddRow(_resetMatching);
-        _setup.Controls.Add(matching);
+        _matching.AddRow(_resetMatching);
+        _setup.Controls.Add(_matching);
     }
 
     private void BuildRunning()
@@ -329,6 +395,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private void BuildResults()
     {
         _results.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _results.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _results.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _results.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -397,9 +464,23 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         };
         // The box itself ticks when Space is released: handled too, or it would undo the change.
         _grid.KeyUp += (_, e) => e.Handled |= e.KeyData == Keys.Space;
-        _listCard.AddRow(_grid);
+        // Both lists in one place; the kind shown says which one is visible.
+        var lists = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        lists.Controls.Add(_grid);
+        lists.Controls.Add(_files);
+        _listCard.AddRow(lists);
         _listCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _results.Controls.Add(_listCard, 0, 1);
+        foreach (FindKind kind in _tiles.Keys.Order())
+        {
+            Card card = _tiles[kind].Card;
+            card.Margin = new Padding(0, 0, 12, 12);
+            card.Dock = DockStyle.Fill; // same height for all
+            _tilesRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            _tilesRow.Controls.Add(card, _tilesRow.ColumnStyles.Count - 1, 0);
+        }
+
+        _results.Controls.Add(_tilesRow, 0, 1);
+        _results.Controls.Add(_listCard, 0, 2);
     }
 
     private static TableLayoutPanel Stack()
@@ -464,8 +545,9 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
     private void ShowFfmpegWarning()
     {
-        _ffmpegWarning.Text = "ffmpeg was not found, so videos would be skipped. Settings shows whether it is installed now.";
-        _ffmpegWarning.Visible = _ffmpegFound == false && NearDuplicateSearch.IncludesVideos(SelectedMedia);
+        _ffmpegWarning.Text = "ffmpeg was not found, so videos would be skipped (exact copies are still found). Settings shows whether it is installed now.";
+        _ffmpegWarning.Visible = _ffmpegFound == false && NearDuplicateSearch.IncludesVideos(SelectedMedia) &&
+            (_lesser.Checked || _memes.Checked || _doubtful.Checked);
     }
 
     private void ShowButtons(params Button[] shown)
@@ -478,15 +560,17 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
     private void ShowSetup()
     {
-        _intro.Text = "Smaller or lower-quality copies of the same photo or video, such as WhatsApp versions. " +
+        _intro.Text = "Copies, memes and doubtful files in folders that are already sorted. " +
                       "Nothing moves until you have looked at them.";
         _setupScroll.Visible = true;
         _running.Visible = false;
         _results.Visible = false;
         _grid.Rows.Clear();
+        _found = [];
+        _files.Start([], null);
         _thumbnails?.Clear();
         ShowButtons(_find);
-        _status.Text = $"Copies you choose are moved to {SimilarFinder.SimilarFolder}, never deleted.";
+        _status.Text = "The files you choose are moved to their side folder, never deleted.";
         ApplySettings();
         UpdateAcceptButton();
     }
@@ -533,13 +617,11 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             _timeLeft.Text = "";
         }
 
-        _progressTitle.Text = p.Stage switch
+        _progressTitle.Text = LibrarySearch.StageText(p);
+        if (p.Stage == ScanStage.ReadingContent)
         {
-            ScanStage.ReadingPictures => counting ? $"Reading pictures: {p.Done} of {p.Total}" : "No pictures to read",
-            ScanStage.ComparingPictures => "Comparing the pictures...",
-            ScanStage.ReadingVideos => counting ? $"Reading videos: {p.Done} of {p.Total}" : "No videos to read",
-            _ => "Comparing the videos...",
-        };
+            _progressDetail.Text = "You can cancel at any time: what was found until then is shown, and the next search goes on from there.";
+        }
     }
 
     private async Task FindAsync()
@@ -560,6 +642,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
         _root = Path.GetFullPath(folder);
         _searched = SelectedMedia;
+        _searchedKinds = SelectedKinds;
         _settings.NearDuplicateFolder = folder;
         _save();
         var request = new NearDuplicateRequest(_root, _searched, (int)_distance.Value, (double)_difference.Value / 100);
@@ -570,11 +653,12 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         var clock = Stopwatch.StartNew();
         try
         {
-            NearDuplicateResult result = await Task.Run(() => NearDuplicateSearch.RunAsync(request, progress, cancellation.Token));
+            var search = new LibrarySearchRequest(request, _searchedKinds);
+            LibrarySearchResult result = await Task.Run(() => LibrarySearch.RunAsync(search, progress, cancellation.Token));
 
             await Task.Yield(); // let the last progress report paint first
             _cancellation = null;
-            if (result.VideosSkipped)
+            if (result.Lesser.VideosSkipped || result.VideosNotChecked)
             {
                 _ffmpegFound = false;
             }
@@ -608,28 +692,15 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _status.Text = "Stopping...";
     }
 
-    private void ShowResults(NearDuplicateResult result, TimeSpan elapsed)
+    private void ShowResults(LibrarySearchResult found, TimeSpan elapsed)
     {
-        _intro.Text = result.Candidates.Count > 0
-            ? $"Searched {_root}. Untick the copies you want to keep where they are, then move the rest. " +
-              "Tick Move both where neither file is worth keeping there. Keys: Space for Move copy, Enter for Move both."
-            : $"Searched {_root}.";
+        NearDuplicateResult result = found.Lesser;
         _running.Visible = false;
         _setupScroll.Visible = false;
         _results.Visible = true;
-        _resultTitle.Text = $"{NearDuplicateSearch.Describe(result, _searched)}, in {ProgressEstimate.Duration(elapsed)}";
-
-        List<string> notes = [];
-        if (result.VideosSkipped)
-        {
-            notes.Add("Videos were skipped: ffmpeg was not found.");
-        }
-
-        if (result.Unreadable > 0)
-        {
-            notes.Add($"{Wording.Plural(result.Unreadable, "file")} could not be read (damaged, or a format this Windows cannot open).");
-        }
-
+        string title = $"{LibrarySearch.Describe(found, _searched)}, in {ProgressEstimate.Duration(elapsed)}";
+        _resultTitle.Text = char.ToUpperInvariant(title[0]) + title[1..];
+        List<string> notes = LibrarySearch.Notes(found);
         _resultNotes.Text = string.Join(Environment.NewLine, notes);
         _resultNotes.Visible = notes.Count > 0;
 
@@ -640,6 +711,8 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _grid.Columns[MoveBothColumn]!.Width = LogicalToDeviceUnits(88);
         _grid.Columns[KeptColumn]!.Width = _grid.Columns[CopyColumn]!.Width = thumb + LogicalToDeviceUnits(12);
         _grid.RowTemplate.Height = thumb + LogicalToDeviceUnits(12);
+        _found = [.. found.Found];
+        _files.Start(_found, _thumbnails);
         _grid.Rows.Clear();
         foreach (SimilarCandidate c in result.Candidates)
         {
@@ -669,37 +742,105 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _showAll.Text = $"All ({result.Candidates.Count})";
         _showPictures.Text = $"Pictures ({result.PictureCopies})";
         _showVideos.Text = $"Videos ({result.VideoCopies})";
-        _showLabel.Visible = _showAll.Visible = _showPictures.Visible = _showVideos.Visible = mixed;
+        _mixed = mixed;
         // One link per list, named after what it lists: a single "report" link opened both files.
         ShowReportLink(_openPictureReport, result.Reports.FirstOrDefault(r => !NearDuplicateSearch.IsVideoReport(r)));
         ShowReportLink(_openVideoReport, result.Reports.FirstOrDefault(NearDuplicateSearch.IsVideoReport));
-        _openSimilar.Visible = _openLog.Visible = false;
-        _listCard.Visible = result.Candidates.Count > 0;
-        _resultLinks.Visible = mixed || result.Reports.Count > 0;
         Filter(null);
-        ShowButtons(result.Candidates.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _move] : [_newSearch]);
-        UpdateChecked();
+        ShowTiles();
+        ShowKind(_searchedKinds.Order().FirstOrDefault(k => CountOf(k) > 0, _searchedKinds.Min()));
         UpdateAcceptButton();
+    }
+
+    private int CountOf(FindKind kind) => kind == FindKind.LesserCopies ? _grid.Rows.Count : _found.Count(f => f.Kind == kind);
+
+    /// <summary>
+    /// A tile for each kind that was looked for, when there were several. The others are hidden, not taken out: a change of look
+    /// only recolours what is in the window.
+    /// </summary>
+    private void ShowTiles()
+    {
+        FindKind[] all = [.. _tiles.Keys.Order()];
+        _tilesRow.SuspendLayout();
+        for (int i = 0; i < all.Length; i++)
+        {
+            bool shown = _searchedKinds.Contains(all[i]);
+            _tiles[all[i]].Card.Visible = shown;
+            _tilesRow.ColumnStyles[i] = shown ? new ColumnStyle(SizeType.Percent, 100f / _searchedKinds.Count) : new ColumnStyle(SizeType.Absolute, 0);
+        }
+
+        _tilesRow.ResumeLayout();
+        _tilesRow.Visible = _searchedKinds.Count > 1;
+    }
+
+    /// <summary>Shows the list of one kind, with the buttons and links that belong to it.</summary>
+    private void ShowKind(FindKind kind)
+    {
+        _kind = kind;
+        bool lesser = kind == FindKind.LesserCopies;
+        foreach ((FindKind k, CountTile tile) in _tiles)
+        {
+            tile.Set(CountOf(k), $"to {LibrarySearch.FolderOf(k)}");
+            tile.Show.Enabled = k != kind;
+            tile.Show.Text = k == kind ? "Shown below" : "Show these";
+        }
+
+        int count = CountOf(kind);
+        _intro.Text = $"Searched {_root}." + (count == 0 ? "" : kind switch
+        {
+            FindKind.LesserCopies => " Untick the copies you want to keep where they are, then move the rest. " +
+                "Tick Move both where neither file is worth keeping there. Keys: Space for Move copy, Enter for Move both.",
+            FindKind.ExactCopies => " The kept file stays where it is. Untick the copies you want to keep too, then move the rest. Space ticks the selected rows.",
+            _ => " Tick the files you do not want in the library, then move them. There can be invitations and photos of signs among them. " +
+                "Space ticks the selected rows.",
+        });
+        _grid.Visible = lesser;
+        _files.Visible = !lesser;
+        if (!lesser)
+        {
+            _files.ShowKind(kind, _found.Where(f => f.Kind == kind), _root);
+        }
+
+        _showLabel.Visible = _showAll.Visible = _showPictures.Visible = _showVideos.Visible = lesser && _mixed;
+        _openPictureReport.Visible = lesser && _openPictureReport.Tag is not null;
+        _openVideoReport.Visible = lesser && _openVideoReport.Tag is not null;
+        _openSimilar.Text = $"Open {LibrarySearch.FolderOf(kind)}";
+        _openSimilar.Visible = Directory.Exists(Path.Combine(_root, LibrarySearch.FolderOf(kind)));
+        _openLog.Visible = File.Exists(Path.Combine(_root, MoveLogName));
+        _resultLinks.Visible = true;
+        _listCard.Visible = count > 0;
+        ShowButtons(count > 0 ? [_newSearch, _checkAll, _uncheckAll, _move] : [_newSearch]);
+        UpdateChecked();
         PreloadThumbnails();
     }
 
     /// <summary>Loads the pictures of the rows further down too, so that they are there when scrolling.</summary>
-    private void PreloadThumbnails() => _thumbnails?.Preload(_grid.Rows.Cast<DataGridViewRow>()
-        .Select(r => r.Tag).OfType<SimilarCandidate>()
-        .SelectMany(c => new[] { (c.KeeperPath, c.IsVideo), (c.CopyPath, c.IsVideo) }));
+    private void PreloadThumbnails()
+    {
+        IEnumerable<(string, bool)> lesser = _grid.Rows.Cast<DataGridViewRow>().Select(r => r.Tag).OfType<SimilarCandidate>()
+            .SelectMany(c => new[] { (c.KeeperPath, c.IsVideo), (c.CopyPath, c.IsVideo) });
+        IEnumerable<(string, bool)> found = _files.Files
+            .SelectMany(f => f.Kept is { } kept ? new[] { (kept.Path, f.IsVideo), (f.Path, f.IsVideo) } : [(f.Path, f.IsVideo)]);
+        _thumbnails?.Preload(_kind == FindKind.LesserCopies ? lesser : found);
+    }
 
     /// <summary>The waiting pictures are drawn in the colours of the look: draw them again.</summary>
     private void OnThemeChanged(object? sender, EventArgs e)
     {
         _thumbnails?.RefreshPlaceholders();
         _grid.Invalidate();
+        _files.Invalidate();
     }
 
     private ThumbnailLoader CreateThumbnails()
     {
         var loader = new ThumbnailLoader(LogicalToDeviceUnits(ThumbLogical), () => _gate.Running is not null);
         _gate.Ended += (_, _) => loader.Continue();
-        loader.Loaded += (_, _) => _grid.Invalidate();
+        loader.Loaded += (_, _) =>
+        {
+            _grid.Invalidate();
+            _files.Invalidate();
+        };
         return loader;
     }
 
@@ -780,6 +921,12 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
     private void SetShownChecked(bool value)
     {
+        if (_kind != FindKind.LesserCopies)
+        {
+            _files.TickAll(value);
+            return;
+        }
+
         foreach (DataGridViewRow row in _grid.Rows)
         {
             if (row.Visible)
@@ -823,6 +970,19 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
     private void UpdateChecked()
     {
+        if (_kind != FindKind.LesserCopies)
+        {
+            int ticked = _files.Ticked.Count;
+            _move.Text = LibrarySearch.MoveButtonText(_kind, ticked);
+            _move.Enabled = ticked > 0 && !_moving;
+            if (!_moving && _files.Rows.Count > 0)
+            {
+                _status.Text = $"{ticked} of {_files.Rows.Count} ticked. Unticked files stay where they are.";
+            }
+
+            return;
+        }
+
         List<SimilarCandidate> asked = [.. CheckedRows().Select(Asked)];
         int count = asked.Count;
         _move.Text = NearDuplicateSearch.MoveButtonText(asked);
@@ -878,47 +1038,91 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
         finally
         {
-            // Also the rows of other copies of a kept file that moved: they have nothing left to be compared with.
-            var moved = movedFiles.Select(m => m.CopyPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (DataGridViewRow row in _grid.Rows.Cast<DataGridViewRow>().ToList())
-            {
-                if (row.Tag is SimilarCandidate c && (moved.Contains(c.CopyPath) || moved.Contains(c.KeeperPath)))
-                {
-                    _grid.Rows.Remove(row);
-                }
-            }
-
-            bool any = moved.Count > 0 || File.Exists(Path.Combine(_root, SimilarFinder.LogFileName));
-            _openSimilar.Visible = _openLog.Visible = any;
-            _resultLinks.Visible = true;
-            ShowRowsLeft();
-            _thumbnails?.Resume();
-            PreloadThumbnails();
+            AfterMove(movedFiles.Select(m => m.CopyPath));
         }
     }
 
-    /// <summary>The list after some rows were moved.</summary>
-    private void ShowRowsLeft()
+    /// <summary>Moves the ticked files of the kind shown (not lesser copies) to its folder.</summary>
+    private async Task MoveFoundAsync()
     {
-        SetMoving(false);
-        // Their counts are from the search, so they go once rows have left the list.
-        _showLabel.Visible = _showAll.Visible = _showPictures.Visible = _showVideos.Visible = false;
-        Filter(null);
-        _listCard.Visible = _grid.Rows.Count > 0;
-        ShowButtons(_grid.Rows.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _move] : [_newSearch]);
-        UpdateChecked();
-        if (_grid.Rows.Count == 0)
+        FindKind kind = _kind;
+        List<FoundFile> files = _files.Ticked;
+        if (files.Count == 0)
         {
-            _intro.Text = $"Searched {_root}.";
-            _status.Text = "No copies left to review.";
+            return;
         }
+
+        using IDisposable? turn = _gate.TryStart("Moving files", "Near duplicates");
+        if (turn is null)
+        {
+            MessageBox.Show(FindForm(), _gate.BusyMessage, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        if (MessageBox.Show(FindForm(), LibrarySearch.MoveQuestion(_root, kind, files.Count),
+                Product, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+        {
+            return;
+        }
+
+        List<FoundFile> movedFiles = []; // filled by the background move, read only after it finished
+        var progress = new Progress<string>(message => _status.Text = message);
+        SetMoving(true);
+        try
+        {
+            string root = _root;
+            await (_thumbnails?.PauseAsync() ?? Task.CompletedTask); // a file being read cannot be moved
+            (int moved, int failed) = await Task.Run(() => SetAside.Move(root, files, progress, movedFiles));
+            (_resultTitle.Text, _resultNotes.Text) = LibrarySearch.DescribeMove(kind, moved, failed);
+            _resultNotes.Visible = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            AfterMove(movedFiles.Select(m => m.Path));
+        }
+    }
+
+    /// <summary>
+    /// The lists after some files moved: without them, and without the other copies of a kept file that moved, which have nothing
+    /// left to be compared with. A file can be in more than one list.
+    /// </summary>
+    private void AfterMove(IEnumerable<string> movedPaths)
+    {
+        var moved = movedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (DataGridViewRow row in _grid.Rows.Cast<DataGridViewRow>().ToList())
+        {
+            if (row.Tag is SimilarCandidate c && (moved.Contains(c.CopyPath) || moved.Contains(c.KeeperPath)))
+            {
+                _grid.Rows.Remove(row);
+            }
+        }
+
+        _found.RemoveAll(f => moved.Contains(f.Path) || (f.Kept is { } kept && moved.Contains(kept.Path)));
+        SetMoving(false);
+        if (_kind == FindKind.LesserCopies)
+        {
+            _mixed = false; // the counts of these links are from the search
+            Filter(null);
+        }
+
+        ShowKind(_kind);
+        if (CountOf(_kind) == 0)
+        {
+            _status.Text = "Nothing left to review here.";
+        }
+
+        _thumbnails?.Resume();
     }
 
     private void SetMoving(bool moving)
     {
         _moving = moving;
         Cursor = moving ? Cursors.WaitCursor : Cursors.Default;
-        _grid.Enabled = _checkAll.Enabled = _uncheckAll.Enabled = _newSearch.Enabled = !moving;
+        _grid.Enabled = _files.Enabled = _tilesRow.Enabled = _checkAll.Enabled = _uncheckAll.Enabled = _newSearch.Enabled = !moving;
         _move.Enabled = !moving;
     }
 

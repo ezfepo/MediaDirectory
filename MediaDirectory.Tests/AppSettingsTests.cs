@@ -324,7 +324,12 @@ public class SortSummaryTests
         using var temp = new TempFolder();
         string path = temp.Write("settings.json", """{ "LibraryPath": "D:\\Pictures" }""");
         var holder = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        _ = Task.Delay(250).ContinueWith(_ => holder.Dispose());
+        // A thread of its own: the pool can be busy for seconds while the whole suite runs.
+        new Thread(() =>
+        {
+            Thread.Sleep(250);
+            holder.Dispose();
+        }).Start();
 
         AppSettings settings = AppSettings.Load(path);
 

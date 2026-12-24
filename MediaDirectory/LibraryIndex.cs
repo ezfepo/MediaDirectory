@@ -28,6 +28,7 @@ internal static class LibraryIndex
     [
         MediaOrganizer.LogFileName,
         SimilarFinder.LogFileName,
+        SetAside.LogFileName,
         CompressionRun.LogFileName,
         Path.GetFileNameWithoutExtension(CompressionRun.LogFileName) + " (2).csv",
         ReviewFolders.LogFileName,

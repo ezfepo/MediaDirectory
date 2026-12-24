@@ -109,7 +109,11 @@ internal static partial class MediaOrganizer
     public static bool IsSupported(string fileName) =>
         SupportedExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant()) && !VideoCompressor.IsTemporary(fileName);
 
-    private static bool IsVideo(string fileName) => VideoExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant());
+    /// <summary>Whether the classifier can look at this file: a picture, not a RAW file, an animation or a video.</summary>
+    internal static bool IsClassifiable(string fileName) =>
+        IsSupported(fileName) && !NotClassifiableExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant());
+
+    internal static bool IsVideo(string fileName) => VideoExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant());
 
     /// <summary>The same run as <see cref="SortAsync"/>, reporting plain messages (used by the headless mode).</summary>
     public static Task<OrganizeSummary> RunAsync(OrganizeOptions options, IProgress<string>? progress) =>

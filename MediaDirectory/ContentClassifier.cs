@@ -37,7 +37,7 @@ internal sealed record ClassifierResult(int FaceCount, int TextCharacters)
 /// (no model downloads, nothing leaves the PC). Pictures with no faces and a lot of text are
 /// almost always flyers, ads, memes or screenshots of chats.
 /// </summary>
-internal sealed class ContentClassifier
+internal sealed class ContentClassifier : IContentReader
 {
     private const uint MaxAnalysisSide = 2000;
 

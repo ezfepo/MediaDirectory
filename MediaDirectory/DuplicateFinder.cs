@@ -7,7 +7,7 @@ namespace MediaDirectory;
 /// </summary>
 internal sealed class DuplicateFinder
 {
-    private const FileAttributes RecallOnDataAccess = (FileAttributes)0x00400000;
+    internal const FileAttributes RecallOnDataAccess = (FileAttributes)0x00400000;
 
     private sealed class Entry(string path, bool fromLibrary)
     {
