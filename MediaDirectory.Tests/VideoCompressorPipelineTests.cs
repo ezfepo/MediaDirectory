@@ -19,6 +19,10 @@ public sealed class FakeFfmpeg : IDisposable
     public double ResultSeconds { get; set; } = 10;
     public string ResultAudio { get; set; } = "aac";
 
+    /// <summary>Length and frames of the copy's picture; without them, the whole length at 30 frames per second.</summary>
+    public double? ResultPicture { get; set; }
+    public long? ResultFrames { get; set; }
+
     /// <summary>Size of the file the fake ffmpeg writes.</summary>
     public int OutputBytes { get; set; } = 100;
 
@@ -45,7 +49,7 @@ public sealed class FakeFfmpeg : IDisposable
             }
 
             return Task.FromResult(path.Contains(".compressing")
-                ? ProbeJson(ResultSeconds, audio: ResultAudio)
+                ? ProbeJson(ResultSeconds, audio: ResultAudio, picture: ResultPicture, frames: ResultFrames)
                 : ProbeJson(10));
         };
 
@@ -65,7 +69,8 @@ public sealed class FakeFfmpeg : IDisposable
     }
 
     public static string ProbeJson(double seconds, string codec = "h264", string audio = "aac", int width = 1920, int height = 1080,
-        string rate = "30/1", string pixFmt = "yuv420p", string transfer = "bt709")
+        string rate = "30/1", string pixFmt = "yuv420p", string transfer = "bt709",
+        double? picture = null, long? frames = null)
     {
         var streams = new List<object>
         {
@@ -73,6 +78,8 @@ public sealed class FakeFfmpeg : IDisposable
             {
                 ["codec_type"] = "video", ["codec_name"] = codec, ["width"] = width, ["height"] = height,
                 ["pix_fmt"] = pixFmt, ["r_frame_rate"] = rate, ["avg_frame_rate"] = rate, ["color_transfer"] = transfer,
+                ["duration"] = (picture ?? seconds).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["nb_frames"] = (frames ?? (long)((picture ?? seconds) * 30)).ToString(System.Globalization.CultureInfo.InvariantCulture),
             },
         };
         if (audio.Length > 0)
@@ -371,6 +378,52 @@ public class VideoCompressorCompressTests
         Assert.Equal(5000, new FileInfo(source).Length);
         Assert.False(File.Exists(dir.Combine("clip.compressing.mp4")));
         Assert.False(File.Exists(dir.Combine(VideoCompressor.CompressedListFileName)));
+    }
+
+    [Theory]
+    [InlineData(0.5, null)] // the sound is whole, the picture stops
+    [InlineData(0.0, null)] // the copy does not say how long its picture is
+    [InlineData(10.0, 200L)] // whole length with a hole in the middle
+    public async Task A_copy_that_lost_part_of_the_picture_is_rejected_and_the_original_stays(double picture, long? frames)
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg { OutputBytes = 100, ResultPicture = picture, ResultFrames = frames };
+        string source = WriteOriginal(dir, "clip.mp4");
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => Compress(Info(source, 5000) with { PictureSeconds = 10, Frames = 300 }, dir));
+
+        Assert.Contains("missing part of the picture", ex.Message);
+        Assert.Equal(5000, new FileInfo(source).Length);
+        Assert.False(Directory.Exists(dir.Combine(VideoCompressor.OriginalsFolder)));
+        Assert.False(File.Exists(dir.Combine("clip.compressing.mp4")));
+        Assert.False(File.Exists(dir.Combine(VideoCompressor.CompressedListFileName)));
+    }
+
+    [Theory]
+    [InlineData(100, 3000, 100, 3000, true)]
+    [InlineData(100, 3000, 99.5, 2990, true)] // a frame or two at the ends
+    [InlineData(100, 3000, 98, 2990, false)]
+    [InlineData(100, 3000, 100, 2900, false)]
+    [InlineData(4, 120, 4, 120, true)] // the original's own picture was already shorter than its sound
+    [InlineData(0, 0, 225, 6750, true)] // the original does not say: the whole length counts
+    [InlineData(0, 0, 100, 3000, false)]
+    [InlineData(100, 3000, 100, 0, true)] // MKV does not count its frames
+    public void The_copys_picture_is_compared_with_the_originals(double picture, long frames, double copyPicture, long copyFrames, bool kept)
+    {
+        VideoInfo original = VideoCompressor.ParseProbe(FakeFfmpeg.ProbeJson(225, picture: picture, frames: frames), "a.mp4", 100_000_000, 6);
+        VideoInfo copy = VideoCompressor.ParseProbe(FakeFfmpeg.ProbeJson(225, picture: copyPicture, frames: copyFrames), "b.mp4", 10_000_000, 6);
+
+        Assert.Equal(kept, VideoCompressor.KeepsPicture(original, copy));
+    }
+
+    [Theory]
+    [InlineData("00:01:02.500000000", 62.5)]
+    [InlineData("nonsense", 0)]
+    public void An_mkv_says_how_long_its_picture_is_in_a_tag(string tag, double expected)
+    {
+        string json = """{"streams":[{"codec_type":"video","codec_name":"hevc","width":640,"height":480,"tags":{"DURATION":"TAG"}}],"format":{"duration":"70"}}""".Replace("TAG", tag);
+
+        Assert.Equal(expected, VideoCompressor.ParseProbe(json, @"C:\videos\a.mkv", 1000, 6).PictureSeconds);
     }
 
     [Fact]

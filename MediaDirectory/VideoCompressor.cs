@@ -16,7 +16,10 @@ internal enum VideoState
     Convert,
 }
 
-/// <summary>What a scan found out about one video.</summary>
+/// <summary>
+/// What a scan found out about one video. <paramref name="Seconds"/> is the whole file's length, which the sound alone can
+/// reach; <paramref name="PictureSeconds"/> is the picture's, and 0 (like <paramref name="Frames"/>) when the file does not say.
+/// </summary>
 internal sealed record VideoInfo(
     string Path,
     long Size,
@@ -29,7 +32,9 @@ internal sealed record VideoInfo(
     int TargetKbps,
     long EstimatedSize,
     VideoState State,
-    string VideoCodec = "")
+    string VideoCodec = "",
+    double PictureSeconds = 0,
+    long Frames = 0)
 {
     public double Mbps => Seconds > 0 ? Size * 8 / Seconds / 1_000_000 : 0;
 
@@ -212,7 +217,8 @@ internal static class VideoCompressor
 
         string json = await ProbeOutput(
             ["-v", "error", "-show_entries",
-             "stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate,color_transfer:format=duration",
+             "stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate,color_transfer,duration,nb_frames" +
+             ":stream_tags=DURATION:format=duration",
              "-of", "json", path],
             token);
 
@@ -253,7 +259,8 @@ internal static class VideoCompressor
                 : VideoState.AlreadySmall;
 
             return new VideoInfo(path, size, width, height, seconds, nominal, average, audio, target,
-                state == VideoState.Candidate ? estimated : size, state, Text(v, "codec_name"));
+                state == VideoState.Candidate ? estimated : size, state, Text(v, "codec_name"),
+                PictureLength(v), long.TryParse(Text(v, "nb_frames"), CultureInfo.InvariantCulture, out long frames) ? frames : 0);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
@@ -341,6 +348,11 @@ internal static class VideoCompressor
                 throw new InvalidDataException("the compressed copy does not match the original (duration or audio)");
             }
 
+            if (!KeepsPicture(video, result))
+            {
+                throw new InvalidDataException("the compressed copy is missing part of the picture");
+            }
+
             if (!convert && result.Size >= video.Size)
             {
                 throw new InvalidDataException("the compressed copy is not smaller");
@@ -398,6 +410,23 @@ internal static class VideoCompressor
         {
             await DeleteTemporaryAsync(tempPath); // our own partial or rejected output
         }
+    }
+
+    /// <summary>
+    /// Whether the copy shows everything the original does. ffmpeg can end without an error having written a few seconds of
+    /// picture under the whole sound, so the file's length proves nothing. An original that does not say how long its picture
+    /// is must be matched in full, and a copy that does not say it is not accepted. Every frame is kept (passthrough), so
+    /// fewer frames are a hole in the middle.
+    /// </summary>
+    internal static bool KeepsPicture(VideoInfo original, VideoInfo copy)
+    {
+        double expected = original.PictureSeconds > 0 ? original.PictureSeconds : original.Seconds;
+        if (copy.PictureSeconds <= 0 || copy.PictureSeconds < expected - Math.Max(1, expected * 0.005))
+        {
+            return false;
+        }
+
+        return original.Frames == 0 || copy.Frames == 0 || copy.Frames >= original.Frames - Math.Max(5, original.Frames / 100);
     }
 
     /// <summary>Moves the original back from the originals folder, or says where it is when it cannot.</summary>
@@ -644,6 +673,23 @@ internal static class VideoCompressor
 
     private static string Text(JsonElement element, string property) =>
         element.TryGetProperty(property, out JsonElement value) ? value.GetString() ?? "" : "";
+
+    /// <summary>How long the picture is: MP4 and most others say it per stream, MKV in a tag ("00:01:02.500000000").</summary>
+    private static double PictureLength(JsonElement stream)
+    {
+        if (double.TryParse(Text(stream, "duration"), CultureInfo.InvariantCulture, out double seconds))
+        {
+            return seconds;
+        }
+
+        string[] parts = stream.TryGetProperty("tags", out JsonElement tags) ? Text(tags, "DURATION").Split(':') : [];
+        return parts.Length == 3 &&
+               int.TryParse(parts[0], CultureInfo.InvariantCulture, out int hours) &&
+               int.TryParse(parts[1], CultureInfo.InvariantCulture, out int minutes) &&
+               double.TryParse(parts[2], CultureInfo.InvariantCulture, out double rest)
+            ? hours * 3600 + minutes * 60 + rest
+            : 0;
+    }
 
     private static double Rate(string fraction)
     {
