@@ -17,6 +17,7 @@ internal sealed class SettingsView : UserControl
     private readonly NumericUpDown _mbps = Number((decimal)AppSettings.MinMbps, (decimal)AppSettings.MaxMbps, 1, 0.5m);
     private readonly CheckBox _fast = new() { Text = "Fast mode (quicker, slightly lower quality)", AutoSize = true };
     private readonly Label _ffmpeg = new() { AutoSize = true, Font = Theme.Small, Margin = new Padding(0, 6, 12, 0) };
+    private readonly Label _ffmpegAdvice = Theme.MutedLabel("", Theme.Small);
     private readonly LinkLabel _checkFfmpeg = new() { Text = "Check again", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
     private readonly Label _contrastNote = new()
     {
@@ -95,6 +96,7 @@ internal sealed class SettingsView : UserControl
         about.AddRow(Theme.HeadingLabel("About"));
         about.AddRow(Theme.MutedLabel(AboutInfo.Line(AboutInfo.Version, AboutInfo.Built, Environment.Version), Theme.Small));
         about.AddRow(Theme.MutedLabel($"Settings, the folder index and the operation lock are kept in {AppSettings.Folder}.", Theme.Small));
+        about.AddRow(_ffmpegAdvice);
         var openFolder = new LinkLabel { Text = "Open the settings folder", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
         openFolder.LinkClicked += (_, _) => OpenSettingsFolder();
         about.AddRow(openFolder);
@@ -250,15 +252,16 @@ internal sealed class SettingsView : UserControl
         _ffmpeg.ForeColor = Theme.Muted;
         _ffmpeg.Text = "Looking for ffmpeg...";
         _checkFfmpeg.Enabled = false;
-        (bool found, string? version) = await Task.Run(() =>
+        (bool found, string? version, string? path) = await Task.Run(() =>
         {
             FfmpegInstaller.RefreshPath();
             bool available = VideoCompressor.IsToolAvailable();
-            return (available, available ? AboutInfo.ReadFfmpegVersion() : null);
+            return (available, available ? AboutInfo.ReadFfmpegVersion() : null, AboutInfo.FindFfmpeg(Environment.GetEnvironmentVariable("Path")));
         });
         _ffmpeg.ForeColor = found ? Theme.Good : Theme.Warning;
         _ffmpeg.Text = !found ? "ffmpeg not found: Compress videos offers to install it"
             : version is null ? "ffmpeg found" : $"ffmpeg {version} found";
+        _ffmpegAdvice.Text = AboutInfo.FfmpegAdvice(found ? path : null);
         _checkFfmpeg.Enabled = true;
     }
 }

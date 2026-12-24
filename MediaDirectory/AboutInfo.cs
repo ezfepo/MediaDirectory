@@ -38,6 +38,28 @@ internal static class AboutInfo
         return build > 0 && char.IsAsciiDigit(version[0]) ? version[..build] : version;
     }
 
+    /// <summary>The full path of the ffmpeg a PATH leads to, or null when no folder in it has one.</summary>
+    public static string? FindFfmpeg(string? path) =>
+        (path ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(folder => Path.Combine(folder.Trim('"'), "ffmpeg.exe"))
+            .FirstOrDefault(File.Exists);
+
+    /// <summary>
+    /// Where ffmpeg is and what to do about it, for Settings. Chocolatey puts a launcher on the PATH that starts the real
+    /// ffmpeg as a second program, which adds up over thousands of videos.
+    /// </summary>
+    public static string FfmpegAdvice(string? ffmpegPath) => ffmpegPath switch
+    {
+        null => $"ffmpeg is not installed. It is needed for videos (Compress videos, Near duplicates). Suggested: {FfmpegInstaller.Command}",
+        _ when IsChocolateyLauncher(ffmpegPath) =>
+            $"ffmpeg is in {ffmpegPath}. This is Chocolatey's launcher, which makes reading many videos slower. " +
+            $"Suggested, with this app closed: choco uninstall ffmpeg (as administrator), then {FfmpegInstaller.Command}",
+        _ => $"ffmpeg is in {ffmpegPath}. Nothing to change.",
+    };
+
+    public static bool IsChocolateyLauncher(string ffmpegPath) =>
+        Path.GetDirectoryName(ffmpegPath)?.EndsWith(@"\chocolatey\bin", StringComparison.OrdinalIgnoreCase) == true;
+
     /// <summary>Runs <c>ffmpeg -version</c> and returns its version, or null when ffmpeg cannot be started.</summary>
     public static string? ReadFfmpegVersion()
     {
