@@ -472,7 +472,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _stage = null;
         ShowButtons(_cancel);
         _cancel.Enabled = true;
-        _status.Text = "What was read is remembered, so the next search of this folder is much faster.";
+        _status.Text = "The PC stays awake until this ends (the screen may turn off). What was read is remembered, so the next search is much faster.";
         UpdateAcceptButton();
     }
 
@@ -538,7 +538,12 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         var clock = Stopwatch.StartNew();
         try
         {
-            NearDuplicateResult result = await Task.Run(() => NearDuplicateSearch.RunAsync(request, progress, cancellation.Token));
+            NearDuplicateResult result;
+            using (new StayAwake())
+            {
+                result = await Task.Run(() => NearDuplicateSearch.RunAsync(request, progress, cancellation.Token));
+            }
+
             await Task.Yield(); // let the last progress report paint first
             _cancellation = null;
             if (result.VideosSkipped)

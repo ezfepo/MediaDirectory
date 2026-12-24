@@ -65,6 +65,8 @@ earliest). It does not recurse into subdirectories.
   The log is opened right before the first file and each row is flushed; a row that cannot be written moves its file
   back and stops the run with `LogFailed` (shown as a note). Folders a run creates are tracked (`CreatedFolders`): one left
   empty by a move that failed or was undone is removed again; folders that were there before are never touched. `RunAsync` is the same run with the old text messages (headless mode).
+- `MediaDirectory/StayAwake.cs` — keeps an idle PC out of standby during a near-duplicate search or a compression (the screen
+  may turn off). The request belongs to the thread: create and dispose it on the UI thread, around the `Task.Run`, not inside it.
 - `MediaDirectory/ProgressEstimate.cs` — time left at the pace so far and durations in words.
 - `CsvField.cs` — every CSV uses `;` between fields; free texts (reasons, details, errors) never carry a `;` of their own
   (it becomes `,`), and a field with `,`, `;`, a quote or a line break is quoted.

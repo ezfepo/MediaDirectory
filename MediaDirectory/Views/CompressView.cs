@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Data;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 
 namespace MediaDirectory;
 
@@ -18,8 +17,6 @@ internal sealed class CompressView : UserControl, IShortcutPage
     private const string Index = "Index";
     private const string Seconds = "Seconds";
     private const string StateColumn = "State";
-    private const uint KeepAwake = 0x80000001; // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
-    private const uint AllowSleep = 0x80000000; // ES_CONTINUOUS
 
     private readonly AppSettings _settings;
     private readonly Action _save;
@@ -843,16 +840,19 @@ internal sealed class CompressView : UserControl, IShortcutPage
         _bar.Indeterminate = true;
         _clock = Stopwatch.StartNew();
         _currentIndex = 0;
-        _ = SetThreadExecutionState(KeepAwake); // an idle PC would otherwise go to standby mid-run
         var progress = new Progress<CompressProgress>(p => ShowProgress(p, fast));
         CompressionResult result;
         try
         {
-            result = await Task.Run(async () =>
+            using (new StayAwake())
             {
-                string encoder = VideoCompressor.PickEncoder();
-                return await CompressionRun.RunAsync(selected, root, library, encoder, fast, progress, cancellation.Token);
-            });
+                result = await Task.Run(async () =>
+                {
+                    string encoder = VideoCompressor.PickEncoder();
+                    return await CompressionRun.RunAsync(selected, root, library, encoder, fast, progress, cancellation.Token);
+                });
+            }
+
             await Task.Yield(); // let the last progress report paint first
         }
         catch (Exception ex)
@@ -863,7 +863,6 @@ internal sealed class CompressView : UserControl, IShortcutPage
         }
         finally
         {
-            _ = SetThreadExecutionState(AllowSleep);
             _cancellation = null;
             SetCompressing(false);
         }
@@ -1008,9 +1007,6 @@ internal sealed class CompressView : UserControl, IShortcutPage
             MessageBox.Show(FindForm(), ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
-
-    [DllImport("kernel32.dll")]
-    private static extern uint SetThreadExecutionState(uint flags);
 
     private static double Megabytes(long bytes) => Math.Round(bytes / 1048576.0, 1);
 
