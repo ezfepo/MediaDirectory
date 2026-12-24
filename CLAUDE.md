@@ -44,7 +44,7 @@ earliest). It does not recurse into subdirectories.
   `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why,
   the thumbnail of the file it copies when that is still there (Copy of), and where Back would put it; Back to day folder, Keep here, Move to Recycle Bin, Open in Explorer, all equal buttons),
   `ActivityView` (Activity log: one line per run, newest first, its files beside it, Find a file across every log; reads only),
-  `ThumbnailLoader` (background thumbnails, reusable), `SettingsView` (with an About card: `AboutInfo`, which also says where ffmpeg is and suggests replacing Chocolatey's slower launcher), `Taskbar` (the window's
+  `ThumbnailLoader` (background thumbnails, reusable: what is shown goes first, `Preload` does the rest of the list, `PauseAsync` before moving the files), `SettingsView` (with an About card: `AboutInfo`, which also says where ffmpeg is and suggests replacing Chocolatey's slower launcher), `Taskbar` (the window's
   taskbar progress and flash, fed by `OperationGate`'s Started/ProgressChanged/Ended events, which the pages feed with `Report`
   and `ReportFailure`), `NavButton` (a count badge, used for the files waiting for review, a running percentage where an operation runs,
   and a dot where one ended out of sight) and `IShortcutPage` (Ctrl+F, F5, Esc per page; Ctrl+1..6 switch pages). A Windows contrast theme overrides

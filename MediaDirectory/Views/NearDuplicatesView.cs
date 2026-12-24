@@ -74,6 +74,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         RowHeadersVisible = false,
         SelectionMode = DataGridViewSelectionMode.FullRowSelect,
         AutoGenerateColumns = false,
+        ShowCellToolTips = false, // they repeated the details, even of the row before when moving with the keyboard
         BackgroundColor = Theme.Card,
         BorderStyle = BorderStyle.None,
         CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
@@ -652,7 +653,6 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
                 {
                     ValueType = typeof(string),
                     Value = "—",
-                    ToolTipText = "Always kept: it is in a reviewed day folder",
                     Style = { Alignment = DataGridViewContentAlignment.MiddleCenter, NullValue = "" },
                 };
                 row.Cells[MoveBothColumn].ReadOnly = true;
@@ -680,7 +680,13 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         ShowButtons(result.Candidates.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _move] : [_newSearch]);
         UpdateChecked();
         UpdateAcceptButton();
+        PreloadThumbnails();
     }
+
+    /// <summary>Loads the pictures of the rows further down too, so that they are there when scrolling.</summary>
+    private void PreloadThumbnails() => _thumbnails?.Preload(_grid.Rows.Cast<DataGridViewRow>()
+        .Select(r => r.Tag).OfType<SimilarCandidate>()
+        .SelectMany(c => new[] { (c.KeeperPath, c.IsVideo), (c.CopyPath, c.IsVideo) }));
 
     /// <summary>The waiting pictures are drawn in the colours of the look: draw them again.</summary>
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -698,7 +704,8 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
     private string Describe(SimilarCandidate c) => string.Join(Environment.NewLine,
         $"Kept:  {Relative(c.KeeperPath)}",
-        $"       {c.KeeperWidth}x{c.KeeperHeight}, {Wording.FileSize(c.KeeperSize)}",
+        $"       {c.KeeperWidth}x{c.KeeperHeight}, {Wording.FileSize(c.KeeperSize)}" +
+        (SimilarityRules.IsInReviewedFolder(c.KeeperPath) ? ", always kept (reviewed day folder)" : ""),
         $"Copy:  {Relative(c.CopyPath)}",
         $"       {c.CopyWidth}x{c.CopyHeight}, {Wording.FileSize(c.CopySize)}",
         $"Difference: {c.Distance} of 64" + (c.IsVideo ? " (worst of 3 frames)" : ""));
@@ -859,6 +866,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         {
             // Off the UI thread, so the window keeps painting while hundreds of files move.
             string root = _root;
+            await (_thumbnails?.PauseAsync() ?? Task.CompletedTask); // a file being read cannot be moved
             (int moved, int failed) = await Task.Run(() => SimilarFinder.MoveCopies(root, candidates, progress, movedFiles: movedFiles));
             (_resultTitle.Text, _resultNotes.Text) = NearDuplicateSearch.DescribeMove(moved, failed);
             _resultNotes.Visible = true;
@@ -883,6 +891,8 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             _openSimilar.Visible = _openLog.Visible = any;
             _resultLinks.Visible = true;
             ShowRowsLeft();
+            _thumbnails?.Resume();
+            PreloadThumbnails();
         }
     }
 
