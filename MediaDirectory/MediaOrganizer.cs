@@ -27,6 +27,8 @@ internal sealed class OrganizeSummary
     public int Failed { get; set; }
     public int LibraryFiles { get; set; }
     public bool ClassifierUnavailable { get; set; }
+    /// <summary>There were WhatsApp videos, and their shape and text could not be looked at because ffmpeg is missing.</summary>
+    public bool VideosNotChecked { get; set; }
     /// <summary>Why the library hash cache could not be saved (null when it was); the moves are done either way.</summary>
     public string? CacheNotSaved { get; set; }
     /// <summary>Why the run stopped early because its log could not be written (null when it did not).</summary>
@@ -75,6 +77,7 @@ internal sealed record SortProgress(SortStage Stage, int Done, int Total, string
 /// Non-UI pipeline. For every supported file directly inside the selected folder, in order:
 /// 1. exact duplicate (of the library or of an earlier file in the batch) → <see cref="DuplicatesFolder"/>
 /// 2. fine classifier says flyer/meme, or a faceless phone-screen shape   → <see cref="ClassifiedFolder"/>
+///    (also WhatsApp's own promotion videos, see <see cref="VideoClassifier"/>)
 /// 3. simple heuristics flag it (WhatsApp, screenshot, no EXIF...)        → <see cref="ReviewFolder"/>
 /// 4. otherwise                                                           → yyyy-MM-dd folder (earliest date wins)
 /// Nothing is ever deleted; every decision is appended to <see cref="LogFileName"/>.
@@ -105,6 +108,8 @@ internal static partial class MediaOrganizer
     /// <summary>A photo or video this app handles; the compressor's temporary output is not one.</summary>
     public static bool IsSupported(string fileName) =>
         SupportedExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant()) && !VideoCompressor.IsTemporary(fileName);
+
+    private static bool IsVideo(string fileName) => VideoExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant());
 
     /// <summary>The same run as <see cref="SortAsync"/>, reporting plain messages (used by the headless mode).</summary>
     public static Task<OrganizeSummary> RunAsync(OrganizeOptions options, IProgress<string>? progress) =>
@@ -151,6 +156,8 @@ internal static partial class MediaOrganizer
             progress?.Report(new SortProgress(SortStage.PreparingClassifier, 0, files.Length, null, null, summary.Copy()));
             classifier = await ContentClassifier.TryCreateAsync();
             summary.ClassifierUnavailable = classifier is null;
+            summary.VideosNotChecked = files.Any(f => IsVideo(f) && VideoClassifier.NeedsReading(Path.GetFileName(f))) &&
+                !NearDuplicateSearch.VideoToolAvailable();
         }
 
         if (token.IsCancellationRequested)
@@ -478,7 +485,7 @@ internal static partial class MediaOrganizer
     {
         string fileName = Path.GetFileName(filePath);
         string extension = Path.GetExtension(fileName).ToLowerInvariant();
-        bool isVideo = VideoExtensions.Contains(extension);
+        bool isVideo = IsVideo(fileName);
 
         // 1. Exact duplicates.
         if (duplicates?.FindDuplicate(filePath) is { } original)
@@ -504,11 +511,35 @@ internal static partial class MediaOrganizer
             }
         }
 
+        // The videos that came by WhatsApp: its own promotions go here, those with text are doubtful (step 3).
+        VideoContent? video = null;
+        if (options.UseClassifier && isVideo && VideoClassifier.IsFromWhatsApp(fileName))
+        {
+            string? promotion = VideoClassifier.PromotionReason(fileName, null); // by its name, without reading it
+            if (promotion is null && classifier is not null && !summary.VideosNotChecked)
+            {
+                video = await VideoClassifier.ReadAsync(filePath, options.FlagSuspicious ? classifier.CountTextAsync : null);
+                promotion = VideoClassifier.PromotionReason(fileName, video);
+            }
+
+            if (promotion is not null)
+            {
+                string moved = MoveToFolder(filePath, Path.Combine(root, ClassifiedFolder), options.DryRun, created);
+                Relocate(duplicates, filePath, moved, options.DryRun);
+                summary.Classified++;
+                return (ClassifiedFolder, promotion, options.DryRun ? null : moved);
+            }
+        }
+
         // 3. Simple heuristics. Faces found by the classifier outweigh weak signals.
         if (options.FlagSuspicious && !RawExtensions.Contains(extension))
         {
             List<SuspicionReason> reasons = SuspicionRules.GetReasons(fileName, isVideo, metadata);
             AdjustForClassifier(reasons, classification, metadata);
+            if (VideoClassifier.ReviewReason(fileName, video) is { } textReason)
+            {
+                reasons.Add(new(textReason, WeakSignal: false));
+            }
 
             if (reasons.Count > 0)
             {

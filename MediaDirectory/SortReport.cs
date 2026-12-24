@@ -31,6 +31,11 @@ internal static class SortReport
             notes.Add("The memes and flyers check is not available on this Windows install, so it was skipped.");
         }
 
+        if (counts.VideosNotChecked)
+        {
+            notes.Add("WhatsApp videos were not checked for ads and text: ffmpeg was not found.");
+        }
+
         if (counts.CacheNotSaved is not null)
         {
             notes.Add($"The library hash cache could not be saved, so the next duplicate check will take longer ({counts.CacheNotSaved}).");

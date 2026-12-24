@@ -76,6 +76,26 @@ internal sealed class ContentClassifier
         }
     }
 
+    /// <summary>Letters and digits in an encoded picture (a frame of a video); null when it can't be decoded.</summary>
+    public async Task<int?> CountTextAsync(byte[] picture)
+    {
+        try
+        {
+            using var memory = new MemoryStream(picture);
+            using IRandomAccessStream stream = memory.AsRandomAccessStream();
+            BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
+            using SoftwareBitmap color = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+            return CountText(await _ocrEngine.RecognizeAsync(color));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static int CountText(OcrResult ocr) =>
+        ocr.Lines.Sum(line => line.Words.Sum(word => word.Text.Count(char.IsLetterOrDigit)));
+
     /// <summary>Returns null if the image can't be decoded (e.g. HEIC without the codec installed).</summary>
     public async Task<ClassifierResult?> AnalyzeAsync(string filePath)
     {
@@ -100,8 +120,7 @@ internal sealed class ContentClassifier
                 BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform,
                 ExifOrientationMode.RespectExifOrientation, ColorManagementMode.DoNotColorManage);
 
-            OcrResult ocr = await _ocrEngine.RecognizeAsync(color);
-            int textCharacters = ocr.Lines.Sum(line => line.Words.Sum(word => word.Text.Count(char.IsLetterOrDigit)));
+            int textCharacters = CountText(await _ocrEngine.RecognizeAsync(color));
 
             using SoftwareBitmap gray = SoftwareBitmap.Convert(color, BitmapPixelFormat.Gray8);
             IList<DetectedFace> faces = await _faceDetector.DetectFacesAsync(gray);

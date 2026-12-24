@@ -35,10 +35,17 @@ decision is appended to `_mediadirectory-log.csv` (file, destination, reason).
 | Step | Destination | How |
 |------|-------------|-----|
 | Exact duplicates | `_duplicates` | SHA-256 against the **Library** folder (e.g. `C:\Photos`) and against earlier files in the same batch. Only files with a matching size get hashed, and library hashes are cached in `_hash-cache.tsv` at the root of the Library folder (merged on save, so parallel runs keep each other's entries), so later runs are fast. Cloud-only placeholders are skipped. |
-| Fine classifier | `_memes_and_flyers` | Windows' built-in face detection + OCR, fully local. No faces and 60+ characters of text, or 250+ characters even with faces → flyer, meme, ad or chat screenshot (only for images **without** camera make/model in EXIF: in camera photos, signs and posters in the scene fool the OCR). Also any faceless **landscape** image without camera EXIF shaped like a screen (aspect ratio 2:1 or more, or a common phone screen size such as 2400x1080), WhatsApp name or not; portrait ones go to `_review`, since cropped real photos look like that too. Images only. |
-| Doubtful files | `_review` | Screenshot names, `.webp`/`.gif` stickers, or (with the classifier on) faceless images with only a little text (20–59 characters) or a portrait phone-screen shape, on their own. Images with **both** no camera make/model in EXIF **and** longest side under 1000 px, unless the name is WhatsApp-style (`IMG-`, `VID-`, `-WA0001`), since WhatsApp strips EXIF from real photos too. If the classifier found faces, those weak signals are ignored and the photo is sorted normally. Videos are only flagged by name. |
+| Fine classifier | `_memes_and_flyers` | Windows' built-in face detection + OCR, fully local. No faces and 60+ characters of text, or 250+ characters even with faces → flyer, meme, ad or chat screenshot (only for images **without** camera make/model in EXIF: in camera photos, signs and posters in the scene fool the OCR). Also any faceless **landscape** image without camera EXIF shaped like a screen (aspect ratio 2:1 or more, or a common phone screen size such as 2400x1080), WhatsApp name or not; portrait ones go to `_review`, since cropped real photos look like that too. Of the videos, only those received by WhatsApp: its own promotions (`null-…` names) and 1080x1080 ones. |
+| Doubtful files | `_review` | Screenshot names, `.webp`/`.gif` stickers, or (with the classifier on) faceless images with only a little text (20–59 characters) or a portrait phone-screen shape, on their own. Images with **both** no camera make/model in EXIF **and** longest side under 1000 px, unless the name is WhatsApp-style (`IMG-`, `VID-`, `-WA0001`), since WhatsApp strips EXIF from real photos too. If the classifier found faces, those weak signals are ignored and the photo is sorted normally. Videos are flagged by name and, when received by WhatsApp and with ffmpeg installed, by text in most of three frames (ads, flyers, TikToks). |
 
 Order: duplicates → classifier → doubtful → date folder.
+
+## Near duplicates
+
+**Near duplicates** finds smaller or lower-quality copies of the same photo or video and shows each next to the
+file it would be kept for. The ticked copies move to `_similar`; nothing is deleted. Space ticks or
+unticks **Move copy** in the selected rows, and Enter **Move both**, for when neither file is worth keeping: the kept file moves to `_similar` with its copy. Files in reviewed day folders
+(a description after the date) are never moved. **Review folders** can put them back or send them to the Recycle Bin.
 
 ## Compressing videos
 
@@ -55,8 +62,8 @@ re-encoding; older codecs are re-encoded to H.264. The original goes to `_origin
 Both compression and conversion keep the recording location and camera model, including those of `.mov`
 files from iPhones.
 
-While compressing, and during a near-duplicate search, the app asks Windows not to go to standby (the
-screen may still turn off). At the end a result window lists the videos
+While anything runs (a sort, a search, a scan, a compression...), the app asks Windows not to go to standby
+(the screen may still turn off; closing the lid still suspends a laptop). At the end a result window lists the videos
 that were left as they were, why, and a button to retry them; every video is also logged to
 `_mediadirectory-compression.csv` in the scanned folder.
 
@@ -68,8 +75,8 @@ hardware encoder when available (`libx265` otherwise, much slower).
 - The target is 6 Mbps for 1080p (adjustable), 3 for 720p, 1.8 below that, 10 for 1440p, 16 for 4K, and
   50% more for real high-frame-rate video. Videos that would shrink by less than 25% and HDR videos are skipped.
 - Each original is moved to `_originals` inside the scanned folder and the copy takes its place with the same
-  file timestamps (`.avi`, `.mpg` and `.3gp` become `.mp4`). The copy is rejected if its duration, audio,
-  picture length or number of frames does not match, or if it is not smaller. Space is freed only when you delete `_originals` yourself.
+  file timestamps (`.avi`, `.mpg` and `.3gp` become `.mp4`). The copy is rejected if its duration does
+  not match, if a second or more of picture or sound is missing anywhere, or if it is not smaller. Space is freed only when you delete `_originals` yourself.
 - The size and SHA-256 of each original go to `_compressed-originals.tsv` in the Library folder, so importing
   the same original again is still reported as a duplicate.
 

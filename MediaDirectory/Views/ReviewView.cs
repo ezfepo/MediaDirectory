@@ -258,6 +258,7 @@ internal sealed class ReviewView : UserControl, IShortcutPage
         if (!keepResult)
         {
             _result = "";
+            _thumbnails?.Clear(); // asked to look again: read them again too
         }
 
         string folder = _folder.Text.Trim();
@@ -330,7 +331,7 @@ internal sealed class ReviewView : UserControl, IShortcutPage
     private void ShowRows()
     {
         _thumbnails ??= CreateThumbnails();
-        _thumbnails.Clear();
+        _thumbnails.KeepOnly(_rows.SelectMany(PicturesOf).Select(p => p.Path));
         int thumb = LogicalToDeviceUnits(ThumbLogical);
         _grid.Columns[ThumbColumn]!.Width = thumb + 8;
         _grid.Columns[KeptColumn]!.Width = thumb + 8;
@@ -391,13 +392,25 @@ internal sealed class ReviewView : UserControl, IShortcutPage
 
         _listCard.Visible = true;
         UpdateChecked();
+        // The pictures further down too, so that they are there when scrolling; then those of the other filters.
+        _thumbnails?.Preload(shown.Concat(_rows).SelectMany(PicturesOf));
+    }
+
+    private static IEnumerable<(string Path, bool IsVideo)> PicturesOf(ReviewRow row)
+    {
+        yield return (row.Item.Path, row.Item.IsVideo);
+        if (row.Kept is { } kept)
+        {
+            yield return (kept, VideoCompressor.IsVideo(kept));
+        }
     }
 
     private string Relative(string path) => _root.Length > 0 ? Path.GetRelativePath(_root, path) : path;
 
     private ThumbnailLoader CreateThumbnails()
     {
-        var loader = new ThumbnailLoader(LogicalToDeviceUnits(ThumbLogical));
+        var loader = new ThumbnailLoader(LogicalToDeviceUnits(ThumbLogical), () => _gate.Running is not null);
+        _gate.Ended += (_, _) => loader.Continue();
         loader.Loaded += (_, _) => _grid.Invalidate();
         return loader;
     }
@@ -514,6 +527,7 @@ internal sealed class ReviewView : UserControl, IShortcutPage
         ReviewFolders.OwnerWindow = FindForm()?.Handle ?? IntPtr.Zero; // a question from Windows shows over this window
         try
         {
+            await (_thumbnails?.PauseAsync() ?? Task.CompletedTask); // a file being read cannot be moved
             ReviewOutcome outcome = await Task.Run(() => action switch
             {
                 ReviewAction.Back => ReviewFolders.MoveBack(root, items, byMonth),
@@ -537,6 +551,7 @@ internal sealed class ReviewView : UserControl, IShortcutPage
         {
             _busy = false;
             Cursor = Cursors.Default;
+            _thumbnails?.Resume();
         }
 
         await LookAsync(keepResult: true);

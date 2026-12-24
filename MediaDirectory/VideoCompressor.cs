@@ -358,6 +358,8 @@ internal static class VideoCompressor
                 throw new InvalidDataException("the compressed copy is not smaller");
             }
 
+            await CheckNoHolesAsync(video, tempPath, token);
+
             File.SetCreationTimeUtc(tempPath, created);
             File.SetLastWriteTimeUtc(tempPath, written);
             File.SetLastAccessTimeUtc(tempPath, accessed);
@@ -413,20 +415,29 @@ internal static class VideoCompressor
     }
 
     /// <summary>
-    /// Whether the copy shows everything the original does. ffmpeg can end without an error having written a few seconds of
+    /// Whether the copy's picture is as long as the original's. ffmpeg can end without an error having written a few seconds of
     /// picture under the whole sound, so the file's length proves nothing. An original that does not say how long its picture
-    /// is must be matched in full, and a copy that does not say it is not accepted. Every frame is kept (passthrough), so
-    /// fewer frames are a hole in the middle.
+    /// is must be matched in full, and a copy that does not say it is not accepted. What is missing before the end is
+    /// found by <see cref="CheckNoHolesAsync"/>.
     /// </summary>
     internal static bool KeepsPicture(VideoInfo original, VideoInfo copy)
     {
         double expected = original.PictureSeconds > 0 ? original.PictureSeconds : original.Seconds;
-        if (copy.PictureSeconds <= 0 || copy.PictureSeconds < expected - Math.Max(1, expected * 0.005))
-        {
-            return false;
-        }
+        return copy.PictureSeconds > 0 && copy.PictureSeconds >= expected - Math.Max(1, expected * 0.005);
+    }
 
-        return original.Frames == 0 || copy.Frames == 0 || copy.Frames >= original.Frames - Math.Max(5, original.Frames / 100);
+    /// <summary>
+    /// Compares when every picture and piece of sound is shown in both files, which finds a hole of a second or more anywhere:
+    /// the lengths compared before allow for more the longer the video is. It reads both files whole, so it comes last.
+    /// </summary>
+    private static async Task CheckNoHolesAsync(VideoInfo video, string copyPath, CancellationToken token)
+    {
+        StreamTimes original = StreamTimes.Parse(await ProbeOutput(StreamTimes.Arguments(video.Path), token));
+        StreamTimes copy = StreamTimes.Parse(await ProbeOutput(StreamTimes.Arguments(copyPath), token));
+        if (StreamTimes.Missing(original, copy, countFrames: video.Frames > 0) is { } missing)
+        {
+            throw new InvalidDataException($"the compressed copy is missing part of the {missing}");
+        }
     }
 
     /// <summary>Moves the original back from the originals folder, or says where it is when it cannot.</summary>

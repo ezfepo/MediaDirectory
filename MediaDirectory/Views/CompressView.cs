@@ -844,14 +844,11 @@ internal sealed class CompressView : UserControl, IShortcutPage
         CompressionResult result;
         try
         {
-            using (new StayAwake())
+            result = await Task.Run(async () =>
             {
-                result = await Task.Run(async () =>
-                {
-                    string encoder = VideoCompressor.PickEncoder();
-                    return await CompressionRun.RunAsync(selected, root, library, encoder, fast, progress, cancellation.Token);
-                });
-            }
+                string encoder = VideoCompressor.PickEncoder();
+                return await CompressionRun.RunAsync(selected, root, library, encoder, fast, progress, cancellation.Token);
+            });
 
             await Task.Yield(); // let the last progress report paint first
         }

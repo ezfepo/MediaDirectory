@@ -17,6 +17,9 @@ internal sealed record ReviewItem(string Path, string Folder, string SortedFolde
 {
     public string? Kept { get; init; }
 
+    /// <summary>The kept file was moved to _similar too, so the person wanted neither: its copies need not wait for it.</summary>
+    public bool KeeperSetAside { get; init; }
+
     public string? RecycleProblem { get; init; }
 
     public string Name => System.IO.Path.GetFileName(Path);
@@ -42,7 +45,7 @@ internal sealed record ReviewOutcome(int Done, IReadOnlyList<(ReviewItem Item, s
 /// as reviewed or sends them to the Recycle Bin. Every move and deletion is written to <see cref="LogFileName"/> in the
 /// searched folder; the log is opened before the first file is touched, so nothing happens when it cannot be written.
 /// Nothing is ever overwritten, and nothing is deleted for good: the Recycle Bin is used only where Windows will really
-/// keep the file there, and a copy only while the file it is a copy of is still there.
+/// keep the file there, and a copy only while the file it is a copy of is still there (or was set aside too).
 /// </summary>
 internal static class ReviewFolders
 {
@@ -102,7 +105,7 @@ internal static class ReviewFolders
             bool similarFolder = folder.Equals(SimilarFinder.SimilarFolder, StringComparison.OrdinalIgnoreCase);
             HashSet<string> reviewed = ReadReviewed(side);
             Dictionary<string, string> reasons = similarFolder ? [] : SortReasons(sorted, folder);
-            Dictionary<string, (string? Copy, string? Kept)> similar = similarFolder ? SimilarOrigins(sorted) : [];
+            Dictionary<string, SimilarOrigin> similar = similarFolder ? SimilarOrigins(sorted) : [];
 
             foreach (string file in Directory.EnumerateFiles(side))
             {
@@ -115,11 +118,14 @@ internal static class ReviewFolders
                 string reason;
                 string? cameFrom = null;
                 string? kept = null;
-                if (similar.TryGetValue(name, out (string? Copy, string? Kept) origin))
+                bool keeperSetAside = false;
+                if (similar.TryGetValue(name, out SimilarOrigin? origin))
                 {
+                    keeperSetAside = origin.KeeperSetAside;
                     cameFrom = origin.Copy;
                     kept = origin.Kept;
-                    reason = origin.Kept is null ? "smaller copy" : $"smaller copy of {Path.GetFileName(origin.Kept)}";
+                    reason = origin.IsKeeper ? SimilarFinder.KeeperMovedReason
+                        : origin.Kept is null ? "smaller copy" : $"smaller copy of {Path.GetFileName(origin.Kept)}";
                 }
                 else
                 {
@@ -131,7 +137,7 @@ internal static class ReviewFolders
                     }
                 }
 
-                var item = new ReviewItem(file, folder, sorted, reason, cameFrom, reviewed.Contains(name)) { Kept = kept };
+                var item = new ReviewItem(file, folder, sorted, reason, cameFrom, reviewed.Contains(name)) { Kept = kept, KeeperSetAside = keeperSetAside };
                 items.Add(item with { RecycleProblem = WhyNotRecycle(item) });
             }
         }
@@ -166,7 +172,7 @@ internal static class ReviewFolders
                 "bigger than the bin), so it is never deleted from Media Directory";
         }
 
-        if (item.IsCopy)
+        if (item.IsCopy && !item.KeeperSetAside)
         {
             if (item.Kept is null)
             {
@@ -543,22 +549,38 @@ internal static class ReviewFolders
     /// <summary>
     /// Where each copy in _similar came from and the file it is a copy of, by its name there (the latest row wins), from the
     /// near-duplicate move log next to it. Both are put under the folder as it is now (<see cref="Rebase"/>); one that was
-    /// not under the searched folder is null: not known.
+    /// not under the searched folder is null: not known. A kept file that was moved too has a row of its own; a later copy
+    /// of it means it was put back in between.
     /// </summary>
-    private static Dictionary<string, (string? Copy, string? Kept)> SimilarOrigins(string searchedFolder)
+    private static Dictionary<string, SimilarOrigin> SimilarOrigins(string searchedFolder)
     {
-        Dictionary<string, (string?, string?)> origins = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, SimilarOrigin> origins = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> setAside = new(StringComparer.OrdinalIgnoreCase);
         foreach (string[] row in ReadRows(Path.Combine(searchedFolder, SimilarFinder.LogFileName)))
         {
             if (row.Length >= 8 && Path.GetFileName(row[7]) is { Length: > 0 } name)
             {
                 string? loggedRoot = Path.GetDirectoryName(Path.GetDirectoryName(row[7])); // ...\<root>\_similar\<name>
-                origins[name] = (Rebase(row[1], loggedRoot, searchedFolder), Rebase(row[0], loggedRoot, searchedFolder));
+                bool isKeeper = SimilarFinder.IsKeeperRow(row);
+                string? kept = isKeeper ? null : Rebase(row[0], loggedRoot, searchedFolder);
+                origins[name] = new(Rebase(row[1], loggedRoot, searchedFolder), kept, isKeeper, isKeeper);
+                if (isKeeper && origins[name].Copy is { } keeper)
+                {
+                    setAside.Add(keeper);
+                }
+                else if (kept is not null)
+                {
+                    setAside.Remove(kept);
+                }
             }
         }
 
-        return origins;
+        return origins.ToDictionary(o => o.Key,
+            o => o.Value.Kept is { } k && setAside.Contains(k) ? o.Value with { KeeperSetAside = true } : o.Value, StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>What the move log says of a file in _similar.</summary>
+    private sealed record SimilarOrigin(string? Copy, string? Kept, bool IsKeeper, bool KeeperSetAside);
 
     private static IEnumerable<string[]> ReadRows(string csv)
     {

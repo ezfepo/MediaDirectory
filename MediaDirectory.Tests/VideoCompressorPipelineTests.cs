@@ -23,6 +23,9 @@ public sealed class FakeFfmpeg : IDisposable
     public double? ResultPicture { get; set; }
     public long? ResultFrames { get; set; }
 
+    /// <summary>Length of the copy's sound; without it, the original's 10 seconds.</summary>
+    public double ResultSound { get; set; } = 10;
+
     /// <summary>Size of the file the fake ffmpeg writes.</summary>
     public int OutputBytes { get; set; } = 100;
 
@@ -43,6 +46,13 @@ public sealed class FakeFfmpeg : IDisposable
         VideoCompressor.ProbeOutput = (arguments, _) =>
         {
             string path = arguments[^1];
+            if (arguments.Any(a => a.StartsWith("packet=", StringComparison.Ordinal)))
+            {
+                return Task.FromResult(path.Contains(".compressing")
+                    ? PacketCsv(ResultPicture ?? ResultSeconds, ResultFrames, ResultSound)
+                    : PacketCsv(10, null, 10));
+            }
+
             if (Probes.TryGetValue(path, out string? json))
             {
                 return Task.FromResult(json);
@@ -66,6 +76,19 @@ public sealed class FakeFfmpeg : IDisposable
             AfterEncode?.Invoke(arguments[^1]);
             return Task.CompletedTask;
         };
+    }
+
+    /// <summary>Packets of a 30 fps picture and its sound; with fewer frames than fit in the length, the middle ones are missing.</summary>
+    public static string PacketCsv(double picture, long? frames, double sound)
+    {
+        int full = (int)Math.Round(picture * 30);
+        int count = (int)(frames ?? full);
+        IEnumerable<string> video = Enumerable.Range(0, full).Where(i => i < count / 2 || i >= full - (count - count / 2)).Select(i => Line("video", 0, i / 30.0));
+        IEnumerable<string> audio = Enumerable.Range(0, (int)(sound * 40)).Select(i => Line("audio", 1, i / 40.0));
+        return string.Join('\n', video.Concat(audio));
+
+        static string Line(string type, int stream, double time) =>
+            string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{type},{stream},{time:0.000000},{time:0.000000},K__");
     }
 
     public static string ProbeJson(double seconds, string codec = "h264", string audio = "aac", int width = 1920, int height = 1080,
@@ -400,18 +423,45 @@ public class VideoCompressorCompressTests
     }
 
     [Theory]
-    [InlineData(100, 3000, 100, 3000, true)]
-    [InlineData(100, 3000, 99.5, 2990, true)] // a frame or two at the ends
-    [InlineData(100, 3000, 98, 2990, false)]
-    [InlineData(100, 3000, 100, 2900, false)]
-    [InlineData(4, 120, 4, 120, true)] // the original's own picture was already shorter than its sound
-    [InlineData(0, 0, 225, 6750, true)] // the original does not say: the whole length counts
-    [InlineData(0, 0, 100, 3000, false)]
-    [InlineData(100, 3000, 100, 0, true)] // MKV does not count its frames
-    public void The_copys_picture_is_compared_with_the_originals(double picture, long frames, double copyPicture, long copyFrames, bool kept)
+    [InlineData(0L)] // MKV, MTS, MPG and WMV do not count their frames
+    [InlineData(300L)]
+    public async Task A_copy_with_a_hole_is_rejected_whether_or_not_the_original_counts_its_frames(long originalFrames)
     {
-        VideoInfo original = VideoCompressor.ParseProbe(FakeFfmpeg.ProbeJson(225, picture: picture, frames: frames), "a.mp4", 100_000_000, 6);
-        VideoInfo copy = VideoCompressor.ParseProbe(FakeFfmpeg.ProbeJson(225, picture: copyPicture, frames: copyFrames), "b.mp4", 10_000_000, 6);
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg { OutputBytes = 100, ResultFrames = 240 };
+        string source = WriteOriginal(dir, "clip.mkv");
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => Compress(Info(source, 5000) with { PictureSeconds = 10, Frames = originalFrames }, dir));
+
+        Assert.Contains("missing part of the picture", ex.Message);
+        Assert.Equal(5000, new FileInfo(source).Length);
+    }
+
+    [Fact]
+    public async Task A_copy_that_lost_part_of_the_sound_is_rejected_and_the_original_stays()
+    {
+        using var dir = new TempFolder();
+        using var fake = new FakeFfmpeg { OutputBytes = 100, ResultSound = 2 };
+        string source = WriteOriginal(dir, "clip.mp4");
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => Compress(Info(source, 5000), dir));
+
+        Assert.Equal("The new copy lost part of the sound, so it was discarded", CompressionRun.Explain(ex));
+        Assert.Equal(5000, new FileInfo(source).Length);
+        Assert.False(Directory.Exists(dir.Combine(VideoCompressor.OriginalsFolder)));
+    }
+
+    [Theory]
+    [InlineData(100, 100, true)]
+    [InlineData(100, 99.5, true)] // a frame or two at the ends
+    [InlineData(100, 98, false)]
+    [InlineData(4, 4, true)] // the original's own picture was already shorter than its sound
+    [InlineData(0, 225, true)] // the original does not say: the whole length counts
+    [InlineData(0, 100, false)]
+    public void The_copys_picture_is_compared_with_the_originals(double picture, double copyPicture, bool kept)
+    {
+        VideoInfo original = VideoCompressor.ParseProbe(FakeFfmpeg.ProbeJson(225, picture: picture), "a.mp4", 100_000_000, 6);
+        VideoInfo copy = VideoCompressor.ParseProbe(FakeFfmpeg.ProbeJson(225, picture: copyPicture), "b.mp4", 10_000_000, 6);
 
         Assert.Equal(kept, VideoCompressor.KeepsPicture(original, copy));
     }

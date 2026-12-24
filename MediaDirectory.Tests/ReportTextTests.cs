@@ -45,7 +45,7 @@ public class ReportTextTests
     [Theory]
     [InlineData(0, 0, "Moved 0 files to _similar", "Every move is in the move log, with the file it was a copy of.")]
     [InlineData(1, 0, "Moved 1 file to _similar", "Every move is in the move log, with the file it was a copy of.")]
-    [InlineData(3, 2, "Moved 3 files to _similar", "2 files not moved (missing, kept file gone, locked or in a reviewed folder); they are still in the list.")]
+    [InlineData(3, 2, "Moved 3 files to _similar", "2 files not moved (missing, kept file gone, locked or in a reviewed folder); what was not moved stays where it was.")]
     public void DescribeMove_says_how_many_moved_and_why_others_did_not(int moved, int failed, string title, string note) =>
         Assert.Equal((title, note), NearDuplicateSearch.DescribeMove(moved, failed));
 

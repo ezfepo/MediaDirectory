@@ -37,13 +37,14 @@ earliest). It does not recurse into subdirectories.
   the folders and the run log; a preview shows the decisions in a list filtered by the tiles (as tall as the window allows), with Save the list and
   Sort these files, and Enter never starts moving after a preview), `NearDuplicatesView` (folder, Pictures/Videos/Both and how
   close → search with progress and Cancel → every copy next to its keeper, ticked, filtered by kind, Move checked copies;
-  Enter only starts a search), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
+  Enter only starts a search; Move both, unticked at first, moves the kept file as well;
+  in the list, Space ticks or unticks Move copy and Enter Move both, for the selected rows), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
   scan with progress → tiles per group that filter the list, checked totals and disk space → compress with progress,
   time left and Cancel, the PC kept awake → result on the page with Try again for the ones not done),
   `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why,
   the thumbnail of the file it copies when that is still there (Copy of), and where Back would put it; Back to day folder, Keep here, Move to Recycle Bin, Open in Explorer, all equal buttons),
   `ActivityView` (Activity log: one line per run, newest first, its files beside it, Find a file across every log; reads only),
-  `ThumbnailLoader` (background thumbnails, reusable), `SettingsView` (with an About card: `AboutInfo`, which also says where ffmpeg is and suggests replacing Chocolatey's slower launcher), `Taskbar` (the window's
+  `ThumbnailLoader` (background thumbnails, reusable: what is shown goes first, `Preload` does the rest of the list except while an operation runs, `PauseAsync` before moving the files; every page with thumbnails uses all three), `SettingsView` (with an About card: `AboutInfo`, which also says where ffmpeg is and suggests replacing Chocolatey's slower launcher), `Taskbar` (the window's
   taskbar progress and flash, fed by `OperationGate`'s Started/ProgressChanged/Ended events, which the pages feed with `Report`
   and `ReportFailure`), `NavButton` (a count badge, used for the files waiting for review, a running percentage where an operation runs,
   and a dot where one ended out of sight) and `IShortcutPage` (Ctrl+F, F5, Esc per page; Ctrl+1..6 switch pages). A Windows contrast theme overrides
@@ -65,8 +66,9 @@ earliest). It does not recurse into subdirectories.
   The log is opened right before the first file and each row is flushed; a row that cannot be written moves its file
   back and stops the run with `LogFailed` (shown as a note). Folders a run creates are tracked (`CreatedFolders`): one left
   empty by a move that failed or was undone is removed again; folders that were there before are never touched. `RunAsync` is the same run with the old text messages (headless mode).
-- `MediaDirectory/StayAwake.cs` — keeps an idle PC out of standby during a near-duplicate search or a compression (the screen
-  may turn off). The request belongs to the thread: create and dispose it on the UI thread, around the `Task.Run`, not inside it.
+- `MediaDirectory/StayAwake.cs` — keeps an idle PC out of standby during every operation (the screen may turn off): each
+  `OperationGate` turn holds one, so nothing else should create it (a nested one ends the outer request). The request belongs to
+  the thread: take and dispose the turn on the same one (the UI thread, around the `Task.Run`).
 - `MediaDirectory/ProgressEstimate.cs` — time left at the pace so far and durations in words.
 - `CsvField.cs` — every CSV uses `;` between fields; free texts (reasons, details, errors) never carry a `;` of their own
   (it becomes `,`), and a field with `,`, `;`, a quote or a line break is quoted.
@@ -80,6 +82,9 @@ earliest). It does not recurse into subdirectories.
   Text rules (OCR meme/flyer and the 20–59 character grey zone) skip images with camera EXIF.
   Faceless images with 20–59 OCR characters go to `_review`; faceless phone-screen-shaped images go to
   `_memes_and_flyers` when landscape and to `_review` when portrait.
+- `VideoClassifier.cs` — WhatsApp videos (`-WA0001` names) nobody filmed, with the classifier option on: `null-…` names and 1080x1080
+  go to `_memes_and_flyers`; 20+ OCR characters in the middle one of three frames (ffmpeg) go to `_review`. Flat colour was measured
+  and left out: dark family videos look the same. Camera names are never read. Without ffmpeg only the name counts (`VideosNotChecked`).
 - `VideoCompressor.cs` + `CompressionRun.cs` — optional H.265 re-encoding through an external `ffmpeg`, and
   MP4 conversion (stream copy or H.264) of the other containers that are not worth compressing;
   originals are moved to `_originals` (never deleted), file timestamps are kept, and
@@ -87,8 +92,10 @@ earliest). It does not recurse into subdirectories.
   `_originals` (if it cannot be, the original goes back), taken out again when the swap fails and the original is back,
   and a file never matches the row of its own path: a row must never exist for an original still in the folder. When a
   row cannot be taken out (list locked), the result says which line to delete by hand. A copy must keep the
-  whole picture (`KeepsPicture`: length of the picture stream and number of frames): ffmpeg can exit 0 with seconds of picture under
-  the full sound, which cut 14 library videos while only the file's length was compared. Recording location and camera model
+  whole picture (`KeepsPicture`: length of the picture stream): ffmpeg can exit 0 with seconds of picture under
+  the full sound, which cut 14 library videos while only the file's length was compared. `StreamTimes` then lists every packet's
+  time in both files and rejects a copy with a hole of about a second in picture or sound, whatever the video's length and
+  container; packets marked `D` (hidden by a trim) do not count, and frames are only counted when the original's container does. Recording location and camera model
   are kept, including from `.mov` sources. `CompressionRun` runs a list one by one (a failure is explained and the run goes
   on, Cancel stops the video in hand and keeps its original), reports a `CompressProgress` and writes
   `_mediadirectory-compression.csv` (to "… (2).csv" while that is locked).
@@ -106,6 +113,8 @@ earliest). It does not recurse into subdirectories.
   rebuilt). Both caches drop entries of files that are gone, and are saved even when a run is cancelled.
   `FindCopies` first finds near pairs in parallel (flat arrays), then walks the greedy keeper/copy rule; a test checks it against
   the plain every-keeper walk. A move is skipped when the keeper no longer exists.
+  `SimilarCandidate.MoveKeeper` (Move both) moves the keeper after its copies, only if they all moved and never from a reviewed day
+  folder; its log row has the same path as kept and copy (`IsKeeperRow`), and Review folders then lets both go to the Recycle Bin.
   A lesser copy needs a hash distance <= 6 AND dimensions or file size >= 20% smaller than its keeper AND the same shape
   (long/short side within 3%) AND a 12x12 gray `Detail` picture (also cached) whose correlation with the keeper's, in the orientation
   the hash matched, is >= 0.99 (measured on a real year: WhatsApp copies 0.995-1.000, other shots of the same scene <= 0.985). Never copies:
