@@ -66,8 +66,9 @@ earliest). It does not recurse into subdirectories.
   The log is opened right before the first file and each row is flushed; a row that cannot be written moves its file
   back and stops the run with `LogFailed` (shown as a note). Folders a run creates are tracked (`CreatedFolders`): one left
   empty by a move that failed or was undone is removed again; folders that were there before are never touched. `RunAsync` is the same run with the old text messages (headless mode).
-- `MediaDirectory/StayAwake.cs` — keeps an idle PC out of standby during a near-duplicate search or a compression (the screen
-  may turn off). The request belongs to the thread: create and dispose it on the UI thread, around the `Task.Run`, not inside it.
+- `MediaDirectory/StayAwake.cs` — keeps an idle PC out of standby during every operation (the screen may turn off): each
+  `OperationGate` turn holds one, so nothing else should create it (a nested one ends the outer request). The request belongs to
+  the thread: take and dispose the turn on the same one (the UI thread, around the `Task.Run`).
 - `MediaDirectory/ProgressEstimate.cs` — time left at the pace so far and durations in words.
 - `CsvField.cs` — every CSV uses `;` between fields; free texts (reasons, details, errors) never carry a `;` of their own
   (it becomes `,`), and a field with `,`, `;`, a quote or a line break is quoted.
@@ -81,6 +82,9 @@ earliest). It does not recurse into subdirectories.
   Text rules (OCR meme/flyer and the 20–59 character grey zone) skip images with camera EXIF.
   Faceless images with 20–59 OCR characters go to `_review`; faceless phone-screen-shaped images go to
   `_memes_and_flyers` when landscape and to `_review` when portrait.
+- `VideoClassifier.cs` — WhatsApp videos (`-WA0001` names) nobody filmed, with the classifier option on: `null-…` names and 1080x1080
+  go to `_memes_and_flyers`; 20+ OCR characters in the middle one of three frames (ffmpeg) go to `_review`. Flat colour was measured
+  and left out: dark family videos look the same. Camera names are never read. Without ffmpeg only the name counts (`VideosNotChecked`).
 - `VideoCompressor.cs` + `CompressionRun.cs` — optional H.265 re-encoding through an external `ffmpeg`, and
   MP4 conversion (stream copy or H.264) of the other containers that are not worth compressing;
   originals are moved to `_originals` (never deleted), file timestamps are kept, and

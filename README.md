@@ -35,8 +35,8 @@ decision is appended to `_mediadirectory-log.csv` (file, destination, reason).
 | Step | Destination | How |
 |------|-------------|-----|
 | Exact duplicates | `_duplicates` | SHA-256 against the **Library** folder (e.g. `C:\Photos`) and against earlier files in the same batch. Only files with a matching size get hashed, and library hashes are cached in `_hash-cache.tsv` at the root of the Library folder (merged on save, so parallel runs keep each other's entries), so later runs are fast. Cloud-only placeholders are skipped. |
-| Fine classifier | `_memes_and_flyers` | Windows' built-in face detection + OCR, fully local. No faces and 60+ characters of text, or 250+ characters even with faces → flyer, meme, ad or chat screenshot (only for images **without** camera make/model in EXIF: in camera photos, signs and posters in the scene fool the OCR). Also any faceless **landscape** image without camera EXIF shaped like a screen (aspect ratio 2:1 or more, or a common phone screen size such as 2400x1080), WhatsApp name or not; portrait ones go to `_review`, since cropped real photos look like that too. Images only. |
-| Doubtful files | `_review` | Screenshot names, `.webp`/`.gif` stickers, or (with the classifier on) faceless images with only a little text (20–59 characters) or a portrait phone-screen shape, on their own. Images with **both** no camera make/model in EXIF **and** longest side under 1000 px, unless the name is WhatsApp-style (`IMG-`, `VID-`, `-WA0001`), since WhatsApp strips EXIF from real photos too. If the classifier found faces, those weak signals are ignored and the photo is sorted normally. Videos are only flagged by name. |
+| Fine classifier | `_memes_and_flyers` | Windows' built-in face detection + OCR, fully local. No faces and 60+ characters of text, or 250+ characters even with faces → flyer, meme, ad or chat screenshot (only for images **without** camera make/model in EXIF: in camera photos, signs and posters in the scene fool the OCR). Also any faceless **landscape** image without camera EXIF shaped like a screen (aspect ratio 2:1 or more, or a common phone screen size such as 2400x1080), WhatsApp name or not; portrait ones go to `_review`, since cropped real photos look like that too. Of the videos, only those received by WhatsApp: its own promotions (`null-…` names) and 1080x1080 ones. |
+| Doubtful files | `_review` | Screenshot names, `.webp`/`.gif` stickers, or (with the classifier on) faceless images with only a little text (20–59 characters) or a portrait phone-screen shape, on their own. Images with **both** no camera make/model in EXIF **and** longest side under 1000 px, unless the name is WhatsApp-style (`IMG-`, `VID-`, `-WA0001`), since WhatsApp strips EXIF from real photos too. If the classifier found faces, those weak signals are ignored and the photo is sorted normally. Videos are flagged by name and, when received by WhatsApp and with ffmpeg installed, by text in most of three frames (ads, flyers, TikToks). |
 
 Order: duplicates → classifier → doubtful → date folder.
 
@@ -63,8 +63,8 @@ re-encoding; older codecs are re-encoded to H.264. The original goes to `_origin
 Both compression and conversion keep the recording location and camera model, including those of `.mov`
 files from iPhones.
 
-While compressing, and during a near-duplicate search, the app asks Windows not to go to standby (the
-screen may still turn off). At the end a result window lists the videos
+While anything runs (a sort, a search, a scan, a compression...), the app asks Windows not to go to standby
+(the screen may still turn off; closing the lid still suspends a laptop). At the end a result window lists the videos
 that were left as they were, why, and a button to retry them; every video is also logged to
 `_mediadirectory-compression.csv` in the scanned folder.
 

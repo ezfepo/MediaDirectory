@@ -88,6 +88,7 @@ internal static class Program
                 $"Left in place: {s.LeftInPlace}",
                 $"Errors: {s.Failed}",
                 s.ClassifierUnavailable ? "Classifier not available" : "",
+                s.VideosNotChecked ? "WhatsApp videos not checked for ads and text: ffmpeg was not found" : "",
                 s.CacheNotSaved is null ? "" : $"Hash cache not saved: {s.CacheNotSaved}",
                 s.LogFailed is null ? "" : $"Stopped: {s.LogFailed}",
                 lockNote));
