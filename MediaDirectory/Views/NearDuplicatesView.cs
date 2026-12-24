@@ -569,11 +569,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         var clock = Stopwatch.StartNew();
         try
         {
-            NearDuplicateResult result;
-            using (new StayAwake())
-            {
-                result = await Task.Run(() => NearDuplicateSearch.RunAsync(request, progress, cancellation.Token));
-            }
+            NearDuplicateResult result = await Task.Run(() => NearDuplicateSearch.RunAsync(request, progress, cancellation.Token));
 
             await Task.Yield(); // let the last progress report paint first
             _cancellation = null;

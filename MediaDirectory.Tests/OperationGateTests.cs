@@ -22,6 +22,22 @@ public sealed class OperationGateTests : IDisposable
     }
 
     [Fact]
+    public void The_pc_stays_awake_while_an_operation_runs()
+    {
+        // Setting a request returns the one before it, so each read sets what it expects to find.
+        const uint awake = StayAwake.Continuous | StayAwake.SystemRequired;
+        var gate = new OperationGate(LockPath);
+
+        using (gate.TryStart("A video scan", "Compress videos"))
+        {
+            Assert.Null(gate.TryStart("A sort", "Sort new files")); // refused: must not end the first one's request
+            Assert.Equal(awake, StayAwake.SetThreadExecutionState(awake));
+        }
+
+        Assert.Equal(StayAwake.Continuous, StayAwake.SetThreadExecutionState(StayAwake.Continuous));
+    }
+
+    [Fact]
     public void Another_can_start_once_the_first_ends()
     {
         var gate = new OperationGate(LockPath);

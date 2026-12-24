@@ -5,7 +5,7 @@ namespace MediaDirectory;
 /// <summary>
 /// Keeps an idle PC from going to standby until it is disposed; the screen may still turn off, and no power setting changes.
 /// Windows keeps the request per thread, so create and dispose it on the same one (the UI thread, around an await), and do
-/// not nest it: the first one disposed ends it.
+/// not nest it: the first one disposed ends it. <see cref="OperationGate"/> holds one during every operation; nothing else should.
 /// </summary>
 internal sealed class StayAwake : IDisposable
 {

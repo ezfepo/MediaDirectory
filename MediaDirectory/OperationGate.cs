@@ -6,7 +6,8 @@ namespace MediaDirectory;
 /// Lets one operation run at a time: a sort or a preview, a near-duplicate search or move, a video scan, a compression or
 /// the ffmpeg install. Two at once could move a file another one is reading, hashing or replacing. It holds across
 /// processes too: a second window or a headless run waits its turn, through a lock file that stays open while an
-/// operation runs (Windows lets go of it when a process ends, even when it crashes).
+/// operation runs (Windows lets go of it when a process ends, even when it crashes). An idle PC does not go to standby while
+/// one runs (<see cref="StayAwake"/>), so a turn must end on the thread that started it.
 /// </summary>
 /// <param name="lockPath">The lock file shared by every Media Directory process of this user.</param>
 /// <param name="knownProblem">Why that lock may not keep others out, known before any operation (see <see cref="DefaultLockProblem"/>).</param>
@@ -258,6 +259,7 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
 
     private sealed class Turn(OperationGate gate, string activity, string page, FileStream? held) : IDisposable
     {
+        private readonly StayAwake _awake = new();
         private bool _ended;
 
         public string Activity { get; } = activity;
@@ -276,6 +278,7 @@ internal sealed class OperationGate(string lockPath, string? knownProblem = null
             }
 
             _ended = true;
+            _awake.Dispose();
             Release(held, () => gate.End(this));
         }
     }
