@@ -37,8 +37,8 @@ earliest). It does not recurse into subdirectories.
   the folders and the run log; a preview shows the decisions in a list filtered by the tiles (as tall as the window allows), with Save the list and
   Sort these files, and Enter never starts moving after a preview), `NearDuplicatesView` (folder, Pictures/Videos/Both and how
   close → search with progress and Cancel → every copy next to its keeper, ticked, filtered by kind, Move checked copies;
-  Enter only starts a search; Delete both acts on the selected rows, never on the ticks, since every row starts ticked;
-  Space ticks or unticks the selected rows), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
+  Enter only starts a search; Kept too, unticked at first, moves the kept file as well;
+  Space ticks or unticks the selected rows, in Kept too when on that column), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
   scan with progress → tiles per group that filter the list, checked totals and disk space → compress with progress,
   time left and Cancel, the PC kept awake → result on the page with Try again for the ones not done),
   `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why,
@@ -109,6 +109,8 @@ earliest). It does not recurse into subdirectories.
   rebuilt). Both caches drop entries of files that are gone, and are saved even when a run is cancelled.
   `FindCopies` first finds near pairs in parallel (flat arrays), then walks the greedy keeper/copy rule; a test checks it against
   the plain every-keeper walk. A move is skipped when the keeper no longer exists.
+  `SimilarCandidate.MoveKeeper` (Kept too) moves the keeper after its copies, only if they all moved and never from a reviewed day
+  folder; its log row has the same path as kept and copy (`IsKeeperRow`), and Review folders then lets both go to the Recycle Bin.
   A lesser copy needs a hash distance <= 6 AND dimensions or file size >= 20% smaller than its keeper AND the same shape
   (long/short side within 3%) AND a 12x12 gray `Detail` picture (also cached) whose correlation with the keeper's, in the orientation
   the hash matched, is >= 0.99 (measured on a real year: WhatsApp copies 0.995-1.000, other shots of the same scene <= 0.985). Never copies:
@@ -124,9 +126,6 @@ earliest). It does not recurse into subdirectories.
   (15/50/85% of the length), hashed like photos in 8 orientations (cache `_video-similarity-cache.tsv`). A lesser copy has about the same
   length (+-2 s or 5%), distance <= 8 on every frame and dimensions or size >= 20% smaller. Same `_similar` folder and log.
   Four videos are read at a time and the cache is saved every 2 minutes (`SaveEvery`; written aside and swapped in).
-- `PairRecycler.cs` — Delete both on the Near duplicates page: a copy and its kept file go to the Recycle Bin (`ReviewFolders`' seams
-  and checks). Both are checked before either is touched (there, same size as in the search, not in a reviewed day folder, a bin
-  that keeps them); the copy goes first. One `recycled` row per file in `_review-log.csv` of the searched folder.
 - `GpuFrames.cs` — 8-bit H.265 frames are decoded by the graphics card (`-hwaccel d3d11va`, `GpuFrameGrabber` seam): few key frames
   make them slow on the processor. The frames must be byte-identical, so the first 9 of each search are read both ways and one
   difference turns the card off; what it cannot read goes to the processor. H.264 never uses it: measured on an Intel UHD, it

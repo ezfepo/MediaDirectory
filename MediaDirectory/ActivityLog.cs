@@ -100,7 +100,7 @@ internal static class ActivityLog
                     new(when, kind, path, f[1], f[2], f[3]) { Path = SortedPath(folder, f[1], f[2]) },
                 ActivityKind.NearDuplicates when f.Length >= 8 =>
                     // This log has no date: its rows count from when it was last written.
-                    new(written, kind, path, f[1], f[7], $"smaller copy of {System.IO.Path.GetFileName(f[0])}") { Path = f[7] },
+                    new(written, kind, path, f[1], f[7], SimilarFinder.IsKeeperRow(f) ? SimilarFinder.KeeperMovedReason : $"smaller copy of {System.IO.Path.GetFileName(f[0])}") { Path = f[7] },
                 ActivityKind.Compress when f.Length >= 6 && Date(f[0]) is { } when =>
                     new(when, kind, path, f[1], f[1], f[2], Number(f[3]), Number(f[4])) { Path = f[1] },
                 ActivityKind.Review when f.Length >= 4 && Date(f[0]) is { } when =>
@@ -162,7 +162,12 @@ internal static class ActivityLog
                 }
 
             case ActivityKind.NearDuplicates:
-                return $"{(e.Count == 1 ? "1 copy" : $"{e.Count} copies")} moved to {SimilarFinder.SimilarFolder}";
+                {
+                    int keepers = e.Count(x => x.Detail == SimilarFinder.KeeperMovedReason);
+                    int copies = e.Count - keepers;
+                    return (copies == 1 ? "1 copy" : $"{copies} copies") +
+                        (keepers > 0 ? $" and {Wording.Plural(keepers, "kept file")}" : "") + $" moved to {SimilarFinder.SimilarFolder}";
+                }
 
             case ActivityKind.Compress:
                 {

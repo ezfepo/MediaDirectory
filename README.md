@@ -44,10 +44,9 @@ Order: duplicates → classifier → doubtful → date folder.
 
 **Near duplicates** finds smaller or lower-quality copies of the same photo or video and shows each next to the
 file it would be kept for. The ticked copies move to `_similar`; nothing is deleted. Space ticks or
-unticks the selected rows. To get rid of a photo in every
-version, select its row (Ctrl or Shift for several) and choose **Delete both**: the copy and the kept file go to the
-Recycle Bin, after a question, and only where Windows really keeps them there. Files in reviewed day folders (a
-description after the date) are never deleted. Each file is logged to `_review-log.csv`.
+unticks the selected rows. Where neither
+file is worth keeping, tick **Kept too**: the kept file moves to `_similar` with its copy. Files in reviewed day folders
+(a description after the date) are never moved. **Review folders** can put them back or send them to the Recycle Bin.
 
 ## Compressing videos
 

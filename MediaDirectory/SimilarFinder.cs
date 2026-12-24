@@ -14,6 +14,15 @@ internal sealed record SimilarCandidate(
     string KeeperPath, string CopyPath, int Distance, long KeeperSize, long CopySize,
     int KeeperWidth, int KeeperHeight, int CopyWidth, int CopyHeight, bool IsVideo)
 {
+    /// <summary>"Kept too" on the page: the kept file is moved as well, once its copies were.</summary>
+    public bool MoveKeeper { get; init; }
+
+    /// <summary>The kept file as a file to move: its log row names it as both kept file and copy.</summary>
+    public SimilarCandidate Keeper => this with
+    {
+        CopyPath = KeeperPath, CopySize = KeeperSize, CopyWidth = KeeperWidth, CopyHeight = KeeperHeight, Distance = 0, MoveKeeper = false,
+    };
+
     public static SimilarCandidate From(SimilarMatch m) => new(m.Keeper.Path, m.Copy.Path, m.Distance, m.Keeper.Size, m.Copy.Size,
         m.Keeper.Width, m.Keeper.Height, m.Copy.Width, m.Copy.Height, IsVideo: false);
 
@@ -44,6 +53,13 @@ internal static class SimilarFinder
 {
     public const string SimilarFolder = "_similar";
     public const string LogFileName = "_similar-log.csv";
+
+    /// <summary>What the pages say of a kept file that was moved too.</summary>
+    public const string KeeperMovedReason = "kept file, moved with its copies";
+
+    /// <summary>Whether a row of the move log is a kept file's own: it is the same file in both columns.</summary>
+    public static bool IsKeeperRow(string[] row) => row[0].Equals(row[1], StringComparison.OrdinalIgnoreCase);
+
     public const string CacheFileName = "_similarity-cache.tsv";
     public const string ReportFileName = "_similar-report.csv";
 
@@ -129,7 +145,8 @@ internal static class SimilarFinder
     /// Moves each copy to <see cref="SimilarFolder"/> under <paramref name="root"/> and logs it. A copy that
     /// is gone or sits in a reviewed folder is left alone, and so is a copy whose keeper is no longer there
     /// (otherwise the library would be left without any version of the picture). Returns how many were moved and how many failed;
-    /// the moved ones are also added to <paramref name="movedFiles"/> when given.
+    /// the moved ones are also added to <paramref name="movedFiles"/> when given. Kept files asked for
+    /// (<see cref="SimilarCandidate.MoveKeeper"/>) go last, each only when all the copies that asked for it were moved.
     /// </summary>
     /// <remarks>
     /// The log is the only record of where each file came from, so it is opened right before the first move: when it cannot be
@@ -152,7 +169,17 @@ internal static class SimilarFinder
         int failed = 0;
         try
         {
-            foreach (SimilarCandidate c in list)
+            HashSet<string> gone = new(StringComparer.OrdinalIgnoreCase);
+            IEnumerable<SimilarCandidate> keepers = list.Where(c => c.MoveKeeper)
+                .GroupBy(c => c.KeeperPath, StringComparer.OrdinalIgnoreCase)
+                .Select(group => (group.First().Keeper, AllMoved: group.All(c => gone.Contains(c.CopyPath)))) // asked when its turn comes
+                .Where(k =>
+                {
+                    failed += k.AllMoved ? 0 : 1;
+                    return k.AllMoved;
+                })
+                .Select(k => k.Keeper);
+            foreach (SimilarCandidate c in list.Concat(keepers))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath) || SimilarityRules.IsInReviewedFolder(c.CopyPath))
@@ -196,6 +223,7 @@ internal static class SimilarFinder
                 }
 
                 moved++;
+                gone.Add(c.CopyPath);
                 movedFiles?.Add(c);
                 progress?.Report($"Moved {moved}");
             }

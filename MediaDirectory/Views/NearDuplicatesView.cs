@@ -5,8 +5,8 @@ namespace MediaDirectory;
 /// <summary>
 /// The "Near duplicates" section. First a folder, pictures and/or videos and how close a copy must be; while searching,
 /// the progress; then every lesser copy next to the file it would be kept for, ticked, so the wrong ones can be unticked
-/// before anything moves to <c>_similar</c>. "Delete both" sends the selected rows' two files to the Recycle Bin: the
-/// selected ones, not the ticked ones, because every row starts ticked.
+/// before anything moves to <c>_similar</c>. "Kept too" moves the file it would be kept for as well.
+/// Nothing is ever deleted.
 /// </summary>
 internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 {
@@ -14,6 +14,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private readonly OperationGate _gate;
     private const int ThumbLogical = 150;
     private const string MoveColumn = "Move";
+    private const string KeptTooColumn = "KeptToo";
     private const string KeptColumn = "Kept";
     private const string CopyColumn = "Copy";
     private const string DetailsColumn = "Details";
@@ -97,7 +98,6 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private readonly Button _newSearch = Theme.SecondaryButton("New search");
     private readonly Button _checkAll = Theme.SecondaryButton("Check all");
     private readonly Button _uncheckAll = Theme.SecondaryButton("Uncheck all");
-    private readonly Button _deleteBoth = Theme.SecondaryButton("Delete both");
     private readonly Button _move = Theme.PrimaryButton("Move");
     private readonly Button[] _buttons;
     private readonly FolderBrowserDialog _dialog = new();
@@ -145,7 +145,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         root.Controls.Add(Theme.Line(Theme.Border));
-        _buttons = [_cancel, _newSearch, _checkAll, _uncheckAll, _deleteBoth, _move, _find];
+        _buttons = [_cancel, _newSearch, _checkAll, _uncheckAll, _move, _find];
         var footer = new TableLayoutPanel { ColumnCount = _buttons.Length + 1, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.Controls.Add(_status, 0, 0);
@@ -191,7 +191,6 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _newSearch.Click += (_, _) => ShowSetup();
         _checkAll.Click += (_, _) => SetShownChecked(true);
         _uncheckAll.Click += (_, _) => SetShownChecked(false);
-        _deleteBoth.Click += async (_, _) => await DeleteBothAsync();
         _move.Click += async (_, _) => await MoveCheckedAsync();
         _showAll.LinkClicked += (_, _) => Filter(null);
         _showPictures.LinkClicked += (_, _) => Filter(false);
@@ -339,7 +338,8 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         summary.AddRow(_resultLinks);
         _results.Controls.Add(summary, 0, 0);
 
-        _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = MoveColumn, HeaderText = "Move" });
+        _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = MoveColumn, HeaderText = "Move copy" });
+        _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = KeptTooColumn, HeaderText = "Kept too" });
         _grid.Columns.Add(new DataGridViewImageColumn { Name = KeptColumn, HeaderText = "Kept", ImageLayout = DataGridViewImageCellLayout.Zoom, ReadOnly = true });
         _grid.Columns.Add(new DataGridViewImageColumn { Name = CopyColumn, HeaderText = "Lesser copy", ImageLayout = DataGridViewImageCellLayout.Zoom, ReadOnly = true });
         _grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -367,8 +367,25 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
                 _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
             }
         };
-        _grid.CellValueChanged += (_, _) => UpdateChecked();
-        _grid.SelectionChanged += (_, _) => UpdateDeleteBoth();
+        _grid.CellValueChanged += (_, e) =>
+        {
+            if (e.RowIndex >= 0)
+            {
+                // The kept file only goes together with its copy.
+                DataGridViewRow row = _grid.Rows[e.RowIndex];
+                string column = _grid.Columns[e.ColumnIndex].Name;
+                if (column == KeptTooColumn && row.Cells[KeptTooColumn].Value is true)
+                {
+                    row.Cells[MoveColumn].Value = true;
+                }
+                else if (column == MoveColumn && row.Cells[MoveColumn].Value is not true && row.Cells[KeptTooColumn].Value is true)
+                {
+                    row.Cells[KeptTooColumn].Value = false;
+                }
+            }
+
+            UpdateChecked();
+        };
         _grid.KeyDown += (_, e) =>
         {
             if (e.KeyData == Keys.Space)
@@ -598,7 +615,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     {
         _intro.Text = result.Candidates.Count > 0
             ? $"Searched {_root}. Untick the copies you want to keep where they are (Space does it too), then move the rest. " +
-              "To delete a copy and its kept file, select the row and choose Delete both."
+              "Tick Kept too where neither file is worth keeping there."
             : $"Searched {_root}.";
         _running.Visible = false;
         _setupScroll.Visible = false;
@@ -622,16 +639,34 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _thumbnails ??= CreateThumbnails();
         _thumbnails.Clear();
         int thumb = LogicalToDeviceUnits(ThumbLogical);
-        _grid.Columns[MoveColumn]!.Width = LogicalToDeviceUnits(56);
+        _grid.Columns[MoveColumn]!.Width = LogicalToDeviceUnits(88);
+        _grid.Columns[KeptTooColumn]!.Width = LogicalToDeviceUnits(76);
         _grid.Columns[KeptColumn]!.Width = _grid.Columns[CopyColumn]!.Width = thumb + LogicalToDeviceUnits(12);
         _grid.RowTemplate.Height = thumb + LogicalToDeviceUnits(12);
         _grid.Rows.Clear();
         foreach (SimilarCandidate c in result.Candidates)
         {
             DataGridViewRow row = _grid.Rows[_grid.Rows.Add()];
+            row.Tag = c; // before the boxes: ticking one reads it
             row.Cells[MoveColumn].Value = true;
+            if (SimilarityRules.IsInReviewedFolder(c.KeeperPath))
+            {
+                // A text of its own: the column's empty value is an unticked box, which a text cell cannot show.
+                row.Cells[KeptTooColumn] = new DataGridViewTextBoxCell
+                {
+                    ValueType = typeof(string),
+                    Value = "—",
+                    ToolTipText = "Always kept: it is in a reviewed day folder",
+                    Style = { Alignment = DataGridViewContentAlignment.MiddleCenter, NullValue = "" },
+                };
+                row.Cells[KeptTooColumn].ReadOnly = true;
+            }
+            else
+            {
+                row.Cells[KeptTooColumn].Value = false;
+            }
+
             row.Cells[DetailsColumn].Value = Describe(c);
-            row.Tag = c;
         }
 
         bool mixed = result.PictureCopies > 0 && result.VideoCopies > 0;
@@ -646,7 +681,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _listCard.Visible = result.Candidates.Count > 0;
         _resultLinks.Visible = mixed || result.Reports.Count > 0;
         Filter(null);
-        ShowButtons(result.Candidates.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _deleteBoth, _move] : [_newSearch]);
+        ShowButtons(result.Candidates.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _move] : [_newSearch]);
         UpdateChecked();
         UpdateAcceptButton();
     }
@@ -678,7 +713,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private void Filter(bool? videos)
     {
         _grid.CurrentCell = null; // a hidden row cannot hold the current cell
-        _grid.ClearSelection(); // nor be deleted without being seen
+        _grid.ClearSelection(); // nor be ticked with Space without being seen
         foreach (DataGridViewRow row in _grid.Rows)
         {
             row.Visible = videos is null || ((SimilarCandidate)row.Tag!).IsVideo == videos;
@@ -735,15 +770,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             return;
         }
 
-        if (!_grid.Rows[e.RowIndex].Selected)
-        {
-            _grid.ClearSelection();
-            _grid.Rows[e.RowIndex].Selected = true;
-        }
-
         FileMenu.Fill(_pictureMenu, path);
-        _pictureMenu.Items.Add(new ToolStripSeparator());
-        _pictureMenu.Items.Add(DeleteBothText(SelectedRows().Count) + "...", null, async (_, _) => await DeleteBothAsync());
         _pictureMenu.Show(Cursor.Position);
     }
 
@@ -760,15 +787,19 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         UpdateChecked();
     }
 
-    /// <summary>Space: ticks the selected rows, or unticks them when all of them are ticked.</summary>
+    /// <summary>
+    /// Space: ticks the selected rows, or unticks them when all of them are ticked. It is about "Kept too" when that is the
+    /// column the keyboard is on, and about "Move copy" from any other.
+    /// </summary>
     private void ToggleSelected()
     {
-        List<DataGridViewRow> rows = SelectedRows();
+        string column = _grid.CurrentCell?.OwningColumn?.Name == KeptTooColumn ? KeptTooColumn : MoveColumn;
+        List<DataGridViewRow> rows = [.. _grid.SelectedRows.Cast<DataGridViewRow>().Where(r => r.Visible && !r.Cells[column].ReadOnly)];
         _grid.EndEdit(); // a box being edited would keep showing its old value
-        bool value = !rows.All(r => r.Cells[MoveColumn].Value is true);
+        bool value = !rows.All(r => r.Cells[column].Value is true);
         foreach (DataGridViewRow row in rows)
         {
-            row.Cells[MoveColumn].Value = value;
+            row.Cells[column].Value = value;
         }
     }
 
@@ -777,8 +808,9 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
     private void UpdateChecked()
     {
-        int count = CheckedRows().Count;
-        _move.Text = count == 1 ? $"Move 1 copy to {SimilarFinder.SimilarFolder}" : $"Move {count} copies to {SimilarFinder.SimilarFolder}";
+        List<SimilarCandidate> asked = [.. CheckedRows().Select(Asked)];
+        int count = asked.Count;
+        _move.Text = NearDuplicateSearch.MoveButtonText(asked);
         _move.Enabled = count > 0 && !_moving;
         if (!_moving && _grid.Rows.Count > 0)
         {
@@ -786,72 +818,9 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
     }
 
-    private List<DataGridViewRow> SelectedRows() =>
-        [.. _grid.SelectedRows.Cast<DataGridViewRow>().Where(r => r.Visible).OrderBy(r => r.Index)];
-
-    private static string DeleteBothText(int pairs) => pairs > 1 ? $"Delete both ({pairs} rows)" : "Delete both";
-
-    private void UpdateDeleteBoth()
-    {
-        int count = _grid.SelectedRows.Count;
-        _deleteBoth.Text = DeleteBothText(count);
-        _deleteBoth.Enabled = count > 0 && !_moving;
-    }
-
-    /// <summary>Sends the copy and the kept file of each selected row to the Recycle Bin, after asking.</summary>
-    private async Task DeleteBothAsync()
-    {
-        List<SimilarCandidate> pairs = [.. SelectedRows().Select(r => (SimilarCandidate)r.Tag!)];
-        if (pairs.Count == 0 || _moving)
-        {
-            return;
-        }
-
-        using IDisposable? turn = _gate.TryStart("Deleting near duplicates", "Near duplicates");
-        if (turn is null)
-        {
-            MessageBox.Show(FindForm(), _gate.BusyMessage, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        string question = PairRecycler.Question(pairs, _grid.Rows.Cast<DataGridViewRow>().Select(r => (SimilarCandidate)r.Tag!));
-        if (MessageBox.Show(FindForm(), question, Product, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2) != DialogResult.OK)
-        {
-            return;
-        }
-
-        ReviewFolders.OwnerWindow = FindForm()?.Handle ?? IntPtr.Zero; // a question from Windows shows over this window
-        SetMoving(true);
-        _status.Text = "Moving to the Recycle Bin...";
-        try
-        {
-            string root = _root;
-            PairOutcome outcome = await Task.Run(() => PairRecycler.Recycle(root, pairs));
-            (_resultTitle.Text, _resultNotes.Text) = PairRecycler.Describe(outcome);
-        }
-        catch (Exception ex)
-        {
-            _gate.ReportFailure();
-            _resultTitle.Text = "Stopped by an error";
-            _resultNotes.Text = $"{ex.Message} What was done is in {ReviewFolders.LogFileName}.";
-        }
-        finally
-        {
-            _resultNotes.Visible = _resultNotes.Text.Length > 0;
-            // A row without one of its files has nothing left to compare or move: other copies of a deleted file stay where they are.
-            foreach (DataGridViewRow row in _grid.Rows.Cast<DataGridViewRow>().ToList())
-            {
-                var c = (SimilarCandidate)row.Tag!;
-                if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath))
-                {
-                    _grid.Rows.Remove(row);
-                }
-            }
-
-            ShowRowsLeft();
-        }
-    }
+    /// <summary>What a row asks for: its copy, and the kept file when that is ticked too.</summary>
+    private static SimilarCandidate Asked(DataGridViewRow row) =>
+        (SimilarCandidate)row.Tag! with { MoveKeeper = row.Cells[KeptTooColumn].Value is true };
 
     private async Task MoveCheckedAsync()
     {
@@ -868,13 +837,14 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             return;
         }
 
-        if (MessageBox.Show(FindForm(), $"Move {Wording.Plural(rows.Count, "file")} to {Path.Combine(_root, SimilarFinder.SimilarFolder)}? Nothing is deleted.",
+        List<SimilarCandidate> candidates = [.. rows.Select(Asked)];
+        string question = NearDuplicateSearch.MoveQuestion(_root, candidates, _grid.Rows.Cast<DataGridViewRow>().Select(Asked));
+        if (MessageBox.Show(FindForm(), question,
                 Product, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
         {
             return;
         }
 
-        List<SimilarCandidate> candidates = [.. rows.Select(r => (SimilarCandidate)r.Tag!)];
         List<SimilarCandidate> movedFiles = []; // filled by the background move, read only after it finished
         var progress = new Progress<string>(message => _status.Text = message);
         SetMoving(true);
@@ -892,10 +862,14 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
         finally
         {
-            var moved = movedFiles.ToHashSet();
-            foreach (DataGridViewRow row in rows.Where(r => moved.Contains((SimilarCandidate)r.Tag!)))
+            // Also the rows of other copies of a kept file that moved: they have nothing left to be compared with.
+            var moved = movedFiles.Select(m => m.CopyPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (DataGridViewRow row in _grid.Rows.Cast<DataGridViewRow>().ToList())
             {
-                _grid.Rows.Remove(row);
+                if (row.Tag is SimilarCandidate c && (moved.Contains(c.CopyPath) || moved.Contains(c.KeeperPath)))
+                {
+                    _grid.Rows.Remove(row);
+                }
             }
 
             bool any = moved.Count > 0 || File.Exists(Path.Combine(_root, SimilarFinder.LogFileName));
@@ -905,7 +879,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
     }
 
-    /// <summary>The list after some rows were moved or deleted.</summary>
+    /// <summary>The list after some rows were moved.</summary>
     private void ShowRowsLeft()
     {
         SetMoving(false);
@@ -913,7 +887,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _showLabel.Visible = _showAll.Visible = _showPictures.Visible = _showVideos.Visible = false;
         Filter(null);
         _listCard.Visible = _grid.Rows.Count > 0;
-        ShowButtons(_grid.Rows.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _deleteBoth, _move] : [_newSearch]);
+        ShowButtons(_grid.Rows.Count > 0 ? [_newSearch, _checkAll, _uncheckAll, _move] : [_newSearch]);
         UpdateChecked();
         if (_grid.Rows.Count == 0)
         {
@@ -928,7 +902,6 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         Cursor = moving ? Cursors.WaitCursor : Cursors.Default;
         _grid.Enabled = _checkAll.Enabled = _uncheckAll.Enabled = _newSearch.Enabled = !moving;
         _move.Enabled = !moving;
-        UpdateDeleteBoth();
     }
 
     private static void ShowReportLink(LinkLabel link, string? path)

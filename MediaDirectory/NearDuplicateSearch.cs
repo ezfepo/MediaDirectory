@@ -116,12 +116,45 @@ internal static class NearDuplicateSearch
         };
     }
 
+    /// <summary>"Move 3 copies to _similar", or "Move 5 files" when kept files go too.</summary>
+    public static string MoveButtonText(IReadOnlyCollection<SimilarCandidate> asked)
+    {
+        int keepers = Keepers(asked).Count;
+        string what = keepers > 0 ? Wording.Plural(asked.Count + keepers, "file") : asked.Count == 1 ? "1 copy" : $"{asked.Count} copies";
+        return $"Move {what} to {SimilarFinder.SimilarFolder}";
+    }
+
+    /// <summary>
+    /// The question before moving. When kept files go too, it says so, and how many of their other copies (in
+    /// <paramref name="all"/>, the whole list) stay without them.
+    /// </summary>
+    public static string MoveQuestion(string root, IReadOnlyCollection<SimilarCandidate> asked, IEnumerable<SimilarCandidate> all)
+    {
+        HashSet<string> keepers = Keepers(asked);
+        string text = $"Move {Wording.Plural(asked.Count + keepers.Count, "file")} to {Path.Combine(root, SimilarFinder.SimilarFolder)}? Nothing is deleted.";
+        if (keepers.Count == 0)
+        {
+            return text;
+        }
+
+        text += Environment.NewLine + Environment.NewLine + (keepers.Count == 1 ? "1 of them is a kept file." : $"{keepers.Count} of them are kept files.");
+        HashSet<string> copies = new(asked.Select(a => a.CopyPath), StringComparer.OrdinalIgnoreCase);
+        int staying = all.Count(c => keepers.Contains(c.KeeperPath) && !copies.Contains(c.CopyPath));
+        return staying == 0
+            ? text
+            : text + (staying == 1 ? " 1 other copy of it, not ticked, stays where it is." : $" {staying} other copies, not ticked, stay where they are.");
+    }
+
+    /// <summary>The kept files to move too, each once: several copies can share one.</summary>
+    private static HashSet<string> Keepers(IEnumerable<SimilarCandidate> asked) =>
+        new(asked.Where(a => a.MoveKeeper).Select(a => a.KeeperPath), StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The title and note after moving the checked copies to <see cref="SimilarFinder.SimilarFolder"/>.</summary>
     public static (string Title, string Note) DescribeMove(int moved, int failed) =>
     (
         $"Moved {Wording.Plural(moved, "file")} to {SimilarFinder.SimilarFolder}",
         failed > 0
-            ? $"{Wording.Plural(failed, "file")} not moved (missing, kept file gone, locked or in a reviewed folder); they are still in the list."
+            ? $"{Wording.Plural(failed, "file")} not moved (missing, kept file gone, locked or in a reviewed folder); what was not moved stays where it was."
             : "Every move is in the move log, with the file it was a copy of."
     );
 }
