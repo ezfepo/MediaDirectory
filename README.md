@@ -55,7 +55,8 @@ re-encoding; older codecs are re-encoded to H.264. The original goes to `_origin
 Both compression and conversion keep the recording location and camera model, including those of `.mov`
 files from iPhones.
 
-While compressing, the app asks Windows not to go to standby. At the end a result window lists the videos
+While compressing, and during a near-duplicate search, the app asks Windows not to go to standby (the
+screen may still turn off). At the end a result window lists the videos
 that were left as they were, why, and a button to retry them; every video is also logged to
 `_mediadirectory-compression.csv` in the scanned folder.
 
