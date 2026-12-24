@@ -161,9 +161,16 @@ public sealed class GpuFramesTests : IDisposable
         using var fake = new FakeFfmpeg();
         string cache = dir.Combine(VideoSimilarity.CacheFileName);
         bool savedMeanwhile = false;
+        int frames = 0;
         Fake(() =>
         {
-            savedMeanwhile |= File.Exists(cache);
+            // Four videos of three frames are read at a time, so by the 13th frame one has ended and its save is on the way:
+            // waiting for it here keeps the search from ending first, as it could with frames that take no time.
+            if (Interlocked.Increment(ref frames) > 12 && SpinWait.SpinUntil(() => File.Exists(cache), TimeSpan.FromSeconds(10)))
+            {
+                savedMeanwhile = true;
+            }
+
             return Gray(1);
         }, () => null);
         VideoSimilarity.SaveEvery = TimeSpan.Zero;
