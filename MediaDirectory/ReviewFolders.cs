@@ -9,7 +9,7 @@ namespace MediaDirectory;
 /// <summary>
 /// A file the app set aside: in <see cref="Folder"/> (_review, _memes_and_flyers, _duplicates or _similar) under
 /// <see cref="SortedFolder"/>, the folder that was sorted or searched. <see cref="CameFrom"/> is where a near-duplicate
-/// copy was before it went to _similar; <see cref="Kept"/> the file it is a copy of (a _similar or _duplicates file);
+/// copy, or a file taken out of the library, was before; <see cref="Kept"/> the file it is a copy of (a _similar or _duplicates file);
 /// both from the logs. <see cref="Reviewed"/> means "Keep here" was chosen for it. <see cref="RecycleProblem"/> says why it
 /// cannot go to the Recycle Bin, or is null when it can.
 /// </summary>
@@ -19,6 +19,12 @@ internal sealed record ReviewItem(string Path, string Folder, string SortedFolde
 
     /// <summary>The kept file was moved to _similar too, so the person wanted neither: its copies need not wait for it.</summary>
     public bool KeeperSetAside { get; init; }
+
+    /// <summary>
+    /// It was taken out of a sorted library (Near duplicates), not sorted here: it only goes back to where it was
+    /// (<see cref="CameFrom"/>), never to a day folder worked out again.
+    /// </summary>
+    public bool FromLibrary { get; init; }
 
     public string? RecycleProblem { get; init; }
 
@@ -104,7 +110,8 @@ internal static class ReviewFolders
             string sorted = Path.GetDirectoryName(side)!;
             bool similarFolder = folder.Equals(SimilarFinder.SimilarFolder, StringComparison.OrdinalIgnoreCase);
             HashSet<string> reviewed = ReadReviewed(side);
-            Dictionary<string, string> reasons = similarFolder ? [] : SortReasons(sorted, folder);
+            Dictionary<string, (string Date, string Reason)> reasons = similarFolder ? [] : SortReasons(sorted, folder);
+            Dictionary<string, LibraryOrigin> library = similarFolder ? [] : LibraryOrigins(sorted, folder);
             Dictionary<string, SimilarOrigin> similar = similarFolder ? SimilarOrigins(sorted) : [];
 
             foreach (string file in Directory.EnumerateFiles(side))
@@ -119,6 +126,7 @@ internal static class ReviewFolders
                 string? cameFrom = null;
                 string? kept = null;
                 bool keeperSetAside = false;
+                bool fromLibrary = false;
                 if (similar.TryGetValue(name, out SimilarOrigin? origin))
                 {
                     keeperSetAside = origin.KeeperSetAside;
@@ -127,9 +135,17 @@ internal static class ReviewFolders
                     reason = origin.IsKeeper ? SimilarFinder.KeeperMovedReason
                         : origin.Kept is null ? "smaller copy" : $"smaller copy of {Path.GetFileName(origin.Kept)}";
                 }
+                else if (library.TryGetValue(name, out LibraryOrigin? taken) &&
+                    (!reasons.TryGetValue(name, out var sortedHere) || string.CompareOrdinal(taken.Date, sortedHere.Date) >= 0))
+                {
+                    fromLibrary = true;
+                    cameFrom = taken.CameFrom;
+                    kept = taken.Kept;
+                    reason = taken.Reason;
+                }
                 else
                 {
-                    reason = reasons.GetValueOrDefault(name) ?? reasons.GetValueOrDefault(WithoutCopyNumber(name)) ??
+                    reason = reasons.GetValueOrDefault(name).Reason ?? reasons.GetValueOrDefault(WithoutCopyNumber(name)).Reason ??
                         (similarFolder ? "smaller copy" : "");
                     if (reason.StartsWith(DuplicatePrefix, StringComparison.Ordinal))
                     {
@@ -137,7 +153,7 @@ internal static class ReviewFolders
                     }
                 }
 
-                var item = new ReviewItem(file, folder, sorted, reason, cameFrom, reviewed.Contains(name)) { Kept = kept, KeeperSetAside = keeperSetAside };
+                var item = new ReviewItem(file, folder, sorted, reason, cameFrom, reviewed.Contains(name)) { Kept = kept, KeeperSetAside = keeperSetAside, FromLibrary = fromLibrary };
                 items.Add(item with { RecycleProblem = WhyNotRecycle(item) });
             }
         }
@@ -146,12 +162,12 @@ internal static class ReviewFolders
     }
 
     /// <summary>
-    /// Where "Back to day folder" puts a file: a _similar copy back where it came from; any other into its day folder
-    /// under the folder that was sorted, dated as the sort does. Null when a _similar copy's origin is not known.
+    /// Where "Back to day folder" puts a file: a _similar copy, or a file taken out of the library, back where it came from;
+    /// any other into its day folder under the folder that was sorted, dated as the sort does. Null when the origin is not known.
     /// </summary>
     public static string? BackTarget(ReviewItem item, bool groupByMonth)
     {
-        if (item.Folder.Equals(SimilarFinder.SimilarFolder, StringComparison.OrdinalIgnoreCase))
+        if (item.FromLibrary || item.Folder.Equals(SimilarFinder.SimilarFolder, StringComparison.OrdinalIgnoreCase))
         {
             return item.CameFrom;
         }
@@ -202,7 +218,7 @@ internal static class ReviewFolders
         {
             if (BackTarget(item, groupByMonth) is not { } target)
             {
-                return (null, "where it came from is not known (no usable line in _similar-log.csv)");
+                return (null, "where it came from is not known (no usable line in the move log)");
             }
 
             if (File.Exists(target) || Directory.Exists(target))
@@ -353,7 +369,7 @@ internal static class ReviewFolders
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    DiscardLog(log);
+                    MoveLog.Discard(log);
                     log = null;
                     if (target.Length == 0)
                     {
@@ -418,45 +434,8 @@ internal static class ReviewFolders
         DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), action, CsvField.Of(from), CsvField.Of(to));
 
     /// <summary>Opens the log for appending, writing its header when new; an IOException says nothing was done.</summary>
-    private static StreamWriter OpenLog(string root)
-    {
-        string path = Path.Combine(root, LogFileName);
-        StreamWriter? writer = null;
-        try
-        {
-            bool isNew = !File.Exists(path) || new FileInfo(path).Length == 0;
-            // Unbuffered file, and a writer buffer far longer than a row: each row reaches the file whole, or not at all.
-            var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 1);
-            writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: isNew), bufferSize: 65536);
-            if (isNew)
-            {
-                writer.WriteLine("date;action;file;to");
-                writer.Flush();
-            }
-
-            return writer;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            if (writer is not null)
-            {
-                DiscardLog(writer);
-            }
-
-            throw new IOException($"Nothing was done: {LogFileName} cannot be written (is it open in another program?).", ex);
-        }
-    }
-
-    private static void DiscardLog(StreamWriter log)
-    {
-        try
-        {
-            log.BaseStream.Dispose();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
+    private static StreamWriter OpenLog(string root) =>
+        MoveLog.Open(Path.Combine(root, LogFileName), "date;action;file;to", "Nothing was done");
 
     private static bool IsMedia(string name) =>
         !name.StartsWith('_') && (MediaOrganizer.IsSupported(name) || VideoCompressor.IsVideo(name));
@@ -531,20 +510,44 @@ internal static class ReviewFolders
         }
     }
 
-    /// <summary>File name → reason, from the sort's run log in the sorted folder, for files sent to <paramref name="folder"/>.</summary>
-    private static Dictionary<string, string> SortReasons(string sortedFolder, string folder)
+    /// <summary>File name → when and why, from the sort's run log in the sorted folder, for files sent to <paramref name="folder"/>.</summary>
+    private static Dictionary<string, (string Date, string Reason)> SortReasons(string sortedFolder, string folder)
     {
-        Dictionary<string, string> reasons = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, (string Date, string Reason)> reasons = new(StringComparer.OrdinalIgnoreCase);
         foreach (string[] row in ReadRows(Path.Combine(sortedFolder, MediaOrganizer.LogFileName)))
         {
             if (row.Length >= 4 && string.Equals(row[2], folder, StringComparison.OrdinalIgnoreCase))
             {
-                reasons[row[1]] = row[3]; // the latest run wins
+                reasons[row[1]] = (row[0], row[3]); // the latest run wins
             }
         }
 
         return reasons;
     }
+
+    /// <summary>
+    /// Where each file taken out of the library into <paramref name="folder"/> was, why, and the file it is a copy of, by its
+    /// name there (the latest row wins). Paths outside the searched folder are null: not known.
+    /// </summary>
+    private static Dictionary<string, LibraryOrigin> LibraryOrigins(string searchedFolder, string folder)
+    {
+        Dictionary<string, LibraryOrigin> origins = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string[] row in ReadRows(Path.Combine(searchedFolder, SetAside.LogFileName)))
+        {
+            if (row.Length >= 5 && Path.GetFileName(row[2]) is { Length: > 0 } name && Path.GetDirectoryName(row[2]) is { } side &&
+                Path.GetFileName(side).Equals(folder, StringComparison.OrdinalIgnoreCase))
+            {
+                string? loggedRoot = Path.GetDirectoryName(side); // ...\<root>\_review\<name>
+                origins[name] = new(row[0], Rebase(row[1], loggedRoot, searchedFolder), row[3],
+                    row[4].Length > 0 ? Rebase(row[4], loggedRoot, searchedFolder) : null);
+            }
+        }
+
+        return origins;
+    }
+
+    /// <summary>What the log of files taken out of the library says of one.</summary>
+    private sealed record LibraryOrigin(string Date, string? CameFrom, string Reason, string? Kept);
 
     /// <summary>
     /// Where each copy in _similar came from and the file it is a copy of, by its name there (the latest row wins), from the

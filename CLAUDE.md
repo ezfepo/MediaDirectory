@@ -38,7 +38,8 @@ earliest). It does not recurse into subdirectories.
   Sort these files, and Enter never starts moving after a preview), `NearDuplicatesView` (folder, Pictures/Videos/Both and how
   close → search with progress and Cancel → every copy next to its keeper, ticked, filtered by kind, Move checked copies;
   Enter only starts a search; Move both, unticked at first, moves the kept file as well;
-  in the list, Space ticks or unticks Move copy and Enter Move both, for the selected rows), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
+  in the list, Space ticks or unticks Move copy and Enter Move both, for the selected rows), Look for adds Exact copies, Memes and flyers and Doubtful files, off at first: a `CountTile` per kind shows its list
+  (`FoundGrid`) and the button moves only that list's ticked files; only copies start ticked), `CompressView` (folder and quality, with an Install ffmpeg card when it is missing →
   scan with progress → tiles per group that filter the list, checked totals and disk space → compress with progress,
   time left and Cancel, the PC kept awake → result on the page with Try again for the ones not done),
   `ReviewView` (Review folders: every file in _review, _memes_and_flyers, _duplicates and _similar under a folder, with why,
@@ -130,6 +131,16 @@ earliest). It does not recurse into subdirectories.
   (15/50/85% of the length), hashed like photos in 8 orientations (cache `_video-similarity-cache.tsv`). A lesser copy has about the same
   length (+-2 s or 5%), distance <= 8 on every frame and dimensions or size >= 20% smaller. Same `_similar` folder and log.
   Four videos are read at a time and the cache is saved every 2 minutes (`SaveEvery`; written aside and swapped in).
+- `LibrarySearch.cs` — what the Near duplicates page can look for in a sorted library (`FindKind`), run one after the other, and
+  the page's texts. `Files` walks the folder (no `_` folders, hidden, cloud-only or empty files, links). It never moves anything.
+  `ExactCopies.cs`: same size, then same hash; keeps the one in a reviewed day folder, then the one without a copy number.
+  `ContentSearch.cs`: faces and text of every picture and WhatsApp video, cached in `_content-cache.tsv` (its first line has a
+  version; facts are cached, never verdicts, so `Judge` can change). It leaves out the sort's screen-shape and low-resolution
+  rules on purpose: measured on a real library, nearly all they caught was family photos.
+- `SetAside.cs` + `MoveLog.cs` — moves what that search found to its side folder and logs it to `_library-log.csv`, which gives
+  Review folders the exact folder to put a file back in. A file (or an exact copy's kept file) that changed since the search
+  is not moved. `MoveLog` is the shared "opened before the first move, a row that fails moves its file back" log, also used by
+  the near-duplicate move and Review folders.
 - `GpuFrames.cs` — 8-bit H.265 frames are decoded by the graphics card (`-hwaccel d3d11va`, `GpuFrameGrabber` seam): few key frames
   make them slow on the processor. The frames must be byte-identical, so the first 9 of each search are read both ways and one
   difference turns the card off; what it cannot read goes to the processor. H.264 never uses it: measured on an Intel UHD, it
@@ -139,7 +150,8 @@ earliest). It does not recurse into subdirectories.
   ` (2)` copy number) or, for `_similar`, where the copy came from and its kept file (`_similar-log.csv` next to it, matched by
   file name; logged paths are re-rooted under the folder as it is now with `Rebase`, and one that was outside the searched folder
   is "not known", never followed). Back: `_similar` copies go back where they came from (unknown: not moved); the others to their
-  day folder under the sorted folder, dated as the sort does (Group by month followed). Keep here writes the name to
+  day folder under the sorted folder, dated as the sort does (Group by month followed), or, when `_library-log.csv` has them,
+  exactly where they were. Keep here writes the name to
   `_reviewed.txt` in that folder (hidden except under Reviewed; names leave the list when their file is moved back or recycled).
   Move to Recycle Bin only where Windows really keeps the file (`HasRecycleBin`: fixed local disk by its own letter, no SUBST,
   no junction/link/mounted folder on the way, bin not off by policy or per volume, file not bigger than the bin), and a
@@ -152,7 +164,7 @@ earliest). It does not recurse into subdirectories.
   own folder), so pages show what was found last time at once and walk again in the background. Only paths are kept; pages
   always read the folders and logs themselves. Review actions read again only the folders of the checked files.
 - `ActivityLog.cs` — the Activity log page without its window: finds the logs under a folder (`_mediadirectory-log.csv`,
-  `_similar-log.csv`, `_mediadirectory-compression.csv` and its " (2)" spare, `_review-log.csv`; `_` folders, junctions and
+  `_similar-log.csv`, `_library-log.csv`, `_mediadirectory-compression.csv` and its " (2)" spare, `_review-log.csv`; `_` folders, junctions and
   links not entered), reads them by column position (older sort logs have Spanish headers and side folder names), skips rows
   without a date, and groups each log's rows into runs where more than 10 minutes pass between two. The near-duplicate log has
   no date per row: its rows count from the log's last write. `Summarize`, `WentTo`, `Why` give the page's texts; `Search`

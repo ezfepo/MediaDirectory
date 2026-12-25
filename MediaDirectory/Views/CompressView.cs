@@ -67,10 +67,10 @@ internal sealed class CompressView : UserControl, IShortcutPage
     private readonly LinkLabel _showFailed = ResultLink("Show the ones not done");
     private readonly LinkLabel _openOriginals = ResultLink($"Open {VideoCompressor.OriginalsFolder}");
     private readonly LinkLabel _openLog = ResultLink("Open the log");
-    private readonly Tile _candidatesTile = new("Worth compressing");
-    private readonly Tile _convertTile = new("To convert to mp4");
-    private readonly Tile _smallTile = new("Already small");
-    private readonly Tile _skippedTile = new("Left alone");
+    private readonly CountTile _candidatesTile = new("Worth compressing");
+    private readonly CountTile _convertTile = new("To convert to mp4");
+    private readonly CountTile _smallTile = new("Already small");
+    private readonly CountTile _skippedTile = new("Left alone");
     private readonly Label _totals = new() { AutoSize = true, Dock = DockStyle.Fill, Font = Theme.Body, ForeColor = Theme.Text };
     private readonly Label _space = new() { AutoSize = true, Dock = DockStyle.Fill, Font = Theme.Small };
     private readonly LinkLabel _clearFilters = new() { Text = "Show all", AutoSize = true, Anchor = AnchorStyles.Right };
@@ -344,7 +344,7 @@ internal sealed class CompressView : UserControl, IShortcutPage
         _list.Controls.Add(_progressCard, 0, 0);
 
         var tiles = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty };
-        Tile[] all = [_candidatesTile, _convertTile, _smallTile, _skippedTile];
+        CountTile[] all = [_candidatesTile, _convertTile, _smallTile, _skippedTile];
         for (int i = 0; i < all.Length; i++)
         {
             tiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
@@ -937,7 +937,7 @@ internal sealed class CompressView : UserControl, IShortcutPage
         }
 
         _filters.Enabled = !busy;
-        foreach (Tile tile in new[] { _candidatesTile, _convertTile, _smallTile, _skippedTile })
+        foreach (CountTile tile in new[] { _candidatesTile, _convertTile, _smallTile, _skippedTile })
         {
             tile.Show.Enabled = !busy;
         }
@@ -1006,31 +1006,4 @@ internal sealed class CompressView : UserControl, IShortcutPage
     }
 
     private static double Megabytes(long bytes) => Math.Round(bytes / 1048576.0, 1);
-
-    /// <summary>A group of videos: how many, a short note and a link that shows only them.</summary>
-    private sealed class Tile
-    {
-        private readonly Label _count = new() { AutoSize = true, Font = new Font("Segoe UI Semibold", 18f), ForeColor = Theme.Text, Margin = new Padding(0, 2, 0, 0) };
-        private readonly Label _note = new() { AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted };
-
-        public Tile(string title)
-        {
-            Card = new Card { Padding = new Padding(16, 12, 16, 12) };
-            Card.AddRow(new Label { Text = title, AutoSize = true, Font = Theme.Strong, ForeColor = Theme.Text });
-            Card.AddRow(_count);
-            Card.AddRow(_note);
-            Card.AddRow(Show);
-        }
-
-        public Card Card { get; }
-
-        public LinkLabel Show { get; } = new() { Text = "Show these", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
-
-        public void Set(int count, string note)
-        {
-            _count.Text = count.ToString(System.Globalization.CultureInfo.CurrentCulture);
-            _note.Text = note;
-            Show.Visible = count > 0;
-        }
-    }
 }

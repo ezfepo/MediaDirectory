@@ -367,11 +367,11 @@ internal sealed class SortView : UserControl, IShortcutPage
         return stack;
     }
 
-    private static CheckBox OptionCheck(string text) =>
+    internal static CheckBox OptionCheck(string text) =>
         new() { Text = text, Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
 
     /// <summary>A check box with its explanation under it and, on the right, the folder its files go to.</summary>
-    private static TableLayoutPanel OptionRow(CheckBox check, string description, string? folder)
+    internal static TableLayoutPanel OptionRow(CheckBox check, string description, string? folder)
     {
         var row = new TableLayoutPanel { ColumnCount = 2, RowCount = 2, AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

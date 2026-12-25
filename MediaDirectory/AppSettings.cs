@@ -45,6 +45,12 @@ internal sealed class AppSettings
     public int NearDuplicateMinDifferencePercent { get; set; } = (int)Math.Round(SimilarityRules.DefaultMinDifference * 100);
     public NearDuplicateMedia NearDuplicateMedia { get; set; } = NearDuplicateMedia.Pictures;
 
+    /// <summary>What the Near duplicates page looks for; only lesser copies at first.</summary>
+    public bool FindLesserCopies { get; set; } = true;
+    public bool FindExactCopies { get; set; }
+    public bool FindMemes { get; set; }
+    public bool FindDoubtful { get; set; }
+
     /// <summary>The folder last searched for near duplicates; empty means the library.</summary>
     public string NearDuplicateFolder { get; set; } = "";
 

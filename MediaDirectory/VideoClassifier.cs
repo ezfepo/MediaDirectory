@@ -76,6 +76,7 @@ internal static partial class VideoClassifier
             foreach (double position in FramePositions)
             {
                 byte[]? frame = await VideoSimilarity.FfmpegOutput(FrameArguments(path, info.Seconds * position), token);
+                token.ThrowIfCancellationRequested(); // a frame cut short is not a video without text
                 texts.Add(frame is { Length: > 0 } ? await readText(frame) ?? 0 : 0);
             }
 
