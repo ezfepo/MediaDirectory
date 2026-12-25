@@ -211,8 +211,10 @@ public class ReviewFoldersTests : IDisposable
         };
         List<ReviewItem> items = ReviewFolders.Find(temp.Path);
 
-        ReviewOutcome outcome = ReviewFolders.MoveToRecycleBin(temp.Path, items);
+        List<(int Done, int Total)> reports = [];
+        ReviewOutcome outcome = ReviewFolders.MoveToRecycleBin(temp.Path, items, progress: (d, t) => reports.Add((d, t)));
 
+        Assert.Equal([(0, 2), (1, 2)], reports); // before each file: the files handled so far, and all of them
         Assert.Null(ReviewFolders.WhyNotRecycle(items));
         Assert.Equal(1, outcome.Done);
         Assert.True(File.Exists(b));
