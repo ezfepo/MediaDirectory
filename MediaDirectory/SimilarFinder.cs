@@ -17,10 +17,16 @@ internal sealed record SimilarCandidate(
     /// <summary>"Move both" on the page: the kept file is moved as well, once its copies were.</summary>
     public bool MoveKeeper { get; init; }
 
+    /// <summary>The copy is in a reviewed day folder: listed, but moved only when the person ticked it (<see cref="MoveReviewed"/>).</summary>
+    public bool IsReviewedCopy => SimilarityRules.IsInReviewedFolder(CopyPath);
+
+    /// <summary>The person ticked this copy on the page although it is in a reviewed folder.</summary>
+    public bool MoveReviewed { get; init; }
+
     /// <summary>The kept file as a file to move: its log row names it as both kept file and copy.</summary>
     public SimilarCandidate Keeper => this with
     {
-        CopyPath = KeeperPath, CopySize = KeeperSize, CopyWidth = KeeperWidth, CopyHeight = KeeperHeight, Distance = 0, MoveKeeper = false,
+        CopyPath = KeeperPath, CopySize = KeeperSize, CopyWidth = KeeperWidth, CopyHeight = KeeperHeight, Distance = 0, MoveKeeper = false, MoveReviewed = false,
     };
 
     public static SimilarCandidate From(SimilarMatch m) => new(m.Keeper.Path, m.Copy.Path, m.Distance, m.Keeper.Size, m.Copy.Size,
@@ -135,7 +141,7 @@ internal static class SimilarFinder
         List<SimilarMatch> matches = SimilarityRules.FindCopies(entries, options.MaxDistance, options.MinDifference, cancellationToken);
 
         (int moved, int failed) = options.MoveCopies
-            ? MoveCopies(root, matches.Select(SimilarCandidate.From), progress, cancellationToken)
+            ? MoveCopies(root, matches.Select(SimilarCandidate.From).Where(c => !c.IsReviewedCopy), progress, cancellationToken)
             : (0, 0);
 
         return new SimilarSummary(entries.Count, unreadable, matches, moved, failed);
@@ -143,7 +149,7 @@ internal static class SimilarFinder
 
     /// <summary>
     /// Moves each copy to <see cref="SimilarFolder"/> under <paramref name="root"/> and logs it. A copy that
-    /// is gone or sits in a reviewed folder is left alone, and so is a copy whose keeper is no longer there
+    /// is gone, or sits in a reviewed folder without <see cref="SimilarCandidate.MoveReviewed"/>, is left alone, and so is a copy whose keeper is no longer there
     /// (otherwise the library would be left without any version of the picture). Returns how many were moved and how many failed;
     /// the moved ones are also added to <paramref name="movedFiles"/> when given. Kept files asked for
     /// (<see cref="SimilarCandidate.MoveKeeper"/>) go last, each only when all the copies that asked for it were moved.
@@ -182,7 +188,7 @@ internal static class SimilarFinder
             foreach (SimilarCandidate c in list.Concat(keepers))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath) || SimilarityRules.IsInReviewedFolder(c.CopyPath))
+                if (!File.Exists(c.CopyPath) || !File.Exists(c.KeeperPath) || (c.IsReviewedCopy && !c.MoveReviewed))
                 {
                     failed++;
                     continue;

@@ -197,26 +197,24 @@ public class SimilarityRulesTests
                      .ThenBy(i => i.Path, StringComparer.OrdinalIgnoreCase))
         {
             SimilarMatch? best = null;
-            if (!SimilarityRules.IsInReviewedFolder(image.Path))
+            foreach (ImageEntry keeper in keepers)
             {
-                foreach (ImageEntry keeper in keepers)
+                int distance = SimilarityRules.Distance(keeper, image);
+                if (distance <= maxDistance && (best is null || distance < best.Distance) &&
+                    SimilarityRules.IsCopy(keeper, image, maxDistance))
                 {
-                    int distance = SimilarityRules.Distance(keeper, image);
-                    if (distance <= maxDistance && (best is null || distance < best.Distance) &&
-                        SimilarityRules.IsCopy(keeper, image, maxDistance))
-                    {
-                        best = new SimilarMatch(keeper, image, distance);
-                    }
+                    best = new SimilarMatch(keeper, image, distance);
                 }
             }
 
-            if (best is null)
-            {
-                keepers.Add(image);
-            }
-            else
+            if (best is not null)
             {
                 matches.Add(best);
+            }
+
+            if (best is null || SimilarityRules.IsInReviewedFolder(image.Path))
+            {
+                keepers.Add(image);
             }
         }
 
@@ -975,12 +973,27 @@ public class VideoSimilarityTests
     }
 
     [Fact]
-    public void A_video_in_a_reviewed_folder_is_always_kept()
+    public void A_video_in_a_reviewed_folder_is_listed_as_a_copy_but_never_moves()
     {
         VideoEntry camera = Entry(Path.Combine("2023-01-15", "VID_0001.mp4"), 80_000_000, 1920, 1080, 30, Scene);
         VideoEntry whatsapp = Entry(Path.Combine("2023-01-15 Party", "VID-20230115-WA0001.mp4"), 8_000_000, 848, 480, 30, Scene);
 
-        Assert.Empty(VideoSimilarity.FindCopies([camera, whatsapp]));
+        SimilarCandidate listed = SimilarCandidate.From(Assert.Single(VideoSimilarity.FindCopies([camera, whatsapp])));
+
+        Assert.Equal(whatsapp.Path, listed.CopyPath);
+        Assert.True(listed.IsReviewedCopy);
+    }
+
+    [Fact]
+    public void Two_videos_in_the_same_reviewed_folder_are_listed_too()
+    {
+        VideoEntry camera = Entry(Path.Combine("2023-11-18 Trip", "VID_0001.mp4"), 5_000_000, 1080, 1920, 7, Scene);
+        VideoEntry whatsapp = Entry(Path.Combine("2023-11-18 Trip", "VID-20231118-WA0001.mp4"), 1_000_000, 368, 656, 7, Scene);
+
+        VideoMatch match = Assert.Single(VideoSimilarity.FindCopies([whatsapp, camera]));
+
+        Assert.Equal(camera.Path, match.Keeper.Path);
+        Assert.Equal(whatsapp.Path, match.Copy.Path);
     }
 
     [Fact]
@@ -1251,13 +1264,28 @@ public class ReviewedFolderTests
     }
 
     [Fact]
-    public void A_copy_in_a_reviewed_folder_is_always_kept()
+    public void A_copy_in_a_reviewed_folder_is_listed_but_never_moved()
     {
         ulong[] hashes = [.. Enumerable.Repeat(0xF0F0F0F0F0F0F0F0UL, 8)];
         var big = new ImageEntry(Path.Combine("2023-01-15", "IMG_1.jpg"), 4_000_000, 4000, 3000, hashes);
         var small = new ImageEntry(Path.Combine("2023-01-15 Birthday", "IMG-20230115-WA0001.jpg"), 200_000, 1600, 1200, hashes);
 
-        Assert.Empty(SimilarityRules.FindCopies([big, small]));
+        SimilarMatch match = Assert.Single(SimilarityRules.FindCopies([big, small]));
+        Assert.True(SimilarCandidate.From(match).IsReviewedCopy);
+    }
+
+    [Fact]
+    public void A_reviewed_copy_still_serves_as_keeper_for_the_others()
+    {
+        ulong[] hashes = [.. Enumerable.Repeat(0xF0F0F0F0F0F0F0F0UL, 8)];
+        var big = new ImageEntry(Path.Combine("2023-01-15", "IMG_1.jpg"), 4_000_000, 4000, 3000, hashes);
+        var reviewed = new ImageEntry(Path.Combine("2023-01-15 Birthday", "IMG-20230115-WA0001.jpg"), 800_000, 2000, 1500, hashes);
+        var tiny = new ImageEntry(Path.Combine("2023-01-15", "IMG-20230115-WA0002.jpg"), 100_000, 1000, 750, hashes);
+
+        List<SimilarMatch> matches = SimilarityRules.FindCopies([big, reviewed, tiny]);
+
+        Assert.Equal(2, matches.Count);
+        Assert.Contains(matches, m => m.Copy.Path == tiny.Path);
     }
 
     [Fact]
@@ -1278,6 +1306,21 @@ public class ReviewedFolderTests
         Assert.False(File.Exists(loose));
         Assert.True(File.Exists(reviewed));
         Assert.True(File.Exists(dir.Combine(SimilarFinder.SimilarFolder, "IMG-20230115-WA0001.jpg")));
+    }
+
+    [Fact]
+    public void MoveCopies_moves_a_reviewed_folder_copy_the_person_ticked()
+    {
+        using var dir = new TempFolder();
+        string keeper = dir.Write("2023-01-16 Beach/VID_1.mp4", "big");
+        string copy = dir.Write("2023-01-16 Beach/VID-20230116-WA0001.mp4", "small");
+
+        (int moved, int failed) = SimilarFinder.MoveCopies(dir.Path,
+            [new SimilarCandidate(keeper, copy, 2, 3, 5, 1920, 1080, 640, 360, IsVideo: true) { MoveReviewed = true }], null);
+
+        Assert.Equal((1, 0), (moved, failed));
+        Assert.True(File.Exists(keeper));
+        Assert.True(File.Exists(dir.Combine(SimilarFinder.SimilarFolder, "VID-20230116-WA0001.mp4")));
     }
 
     [Fact]

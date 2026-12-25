@@ -193,7 +193,8 @@ internal static partial class SimilarityRules
 
     /// <summary>
     /// Walks the images from the best one (most pixels, then biggest file) down. Images in a reviewed folder
-    /// (<see cref="IsInReviewedFolder"/>) are always kept. An image that is a copy of
+    /// (<see cref="IsInReviewedFolder"/>) are always kept and stay keepers, but one that is a lesser copy of another is still listed
+    /// (it is moved only when ticked: see <see cref="SimilarCandidate.MoveReviewed"/>). An image that is a copy of
     /// an already kept one becomes its lesser copy (of the closest one, the first on a tie); any other image is kept.
     /// Every copy is compared directly with its keeper, so chains of "A looks like B, B looks like C" never pull in unrelated files.
     /// </summary>
@@ -219,26 +220,22 @@ internal static partial class SimilarityRules
             ImageEntry image = ordered[i];
 
             SimilarMatch? best = null;
-            if (!IsInReviewedFolder(image.Path))
+            // Earlier images first, so that a tie goes to the first keeper, as walking the keepers in order would.
+            foreach ((int k, int distance) in near[i] ?? [])
             {
-                // Earlier images first, so that a tie goes to the first keeper, as walking the keepers in order would.
-                foreach ((int k, int distance) in near[i] ?? [])
+                if (isKeeper[k] && (best is null || distance < best.Distance) && IsCopy(ordered[k], image, maxDistance, minDifference))
                 {
-                    if (isKeeper[k] && (best is null || distance < best.Distance) && IsCopy(ordered[k], image, maxDistance, minDifference))
-                    {
-                        best = new SimilarMatch(ordered[k], image, distance);
-                    }
+                    best = new SimilarMatch(ordered[k], image, distance);
                 }
             }
 
-            if (best is null)
-            {
-                isKeeper[i] = true;
-            }
-            else
+            if (best is not null)
             {
                 matches.Add(best);
             }
+
+            // A reviewed file is listed as a copy but stays a keeper: its own copies are matched to it as before.
+            isKeeper[i] = best is null || IsInReviewedFolder(image.Path);
         }
 
         return matches;
