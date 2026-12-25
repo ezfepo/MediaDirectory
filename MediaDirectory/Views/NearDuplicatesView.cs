@@ -1044,7 +1044,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
 
         List<SimilarCandidate> movedFiles = []; // filled by the background move, read only after it finished
-        var progress = new Progress<string>(message => _status.Text = message);
+        var progress = MoveProgress(candidates.Count);
         SetMoving(true);
         try
         {
@@ -1089,7 +1089,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
 
         List<FoundFile> movedFiles = []; // filled by the background move, read only after it finished
-        var progress = new Progress<string>(message => _status.Text = message);
+        var progress = MoveProgress(files.Count);
         SetMoving(true);
         try
         {
@@ -1179,6 +1179,26 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
 
         _thumbnails?.Resume();
+    }
+
+    /// <summary>"Moved 120" reports from the move become "Moved 120 of 353, about 2 minutes left", also in the taskbar and menu.</summary>
+    private Progress<string> MoveProgress(int total)
+    {
+        DateTime started = DateTime.UtcNow;
+        return new Progress<string>(message =>
+        {
+            if (!message.StartsWith("Moved ", StringComparison.Ordinal) || !int.TryParse(message.AsSpan(6), out int done))
+            {
+                _status.Text = message;
+                return;
+            }
+
+            _gate.Report((double)done / Math.Max(1, total));
+            string left = ProgressEstimate.Remaining(done, total, DateTime.UtcNow - started) is { } r
+                ? ", " + ProgressEstimate.DescribeRemaining(r)
+                : "";
+            _status.Text = $"Moved {done} of {total}{left}";
+        });
     }
 
     private void SetMoving(bool moving)
