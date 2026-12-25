@@ -70,6 +70,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private readonly LinkLabel _openVideoReport = ResultLink(NearDuplicateSearch.ReportLinkText(VideoSimilarity.ReportFileName));
     private readonly LinkLabel _openSimilar = ResultLink($"Open {SimilarFinder.SimilarFolder}");
     private readonly LinkLabel _openLog = ResultLink("Open the move log");
+    private readonly LinkLabel _showKept = ResultLink("Show the files I kept again");
     private readonly TableLayoutPanel _tilesRow = new() { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty };
     private readonly Dictionary<FindKind, CountTile> _tiles = Enum.GetValues<FindKind>().ToDictionary(k => k, k => new CountTile(LibrarySearch.Title(k)));
     private readonly FoundGrid _files = new();
@@ -108,6 +109,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private readonly Button _newSearch = Theme.SecondaryButton("New search");
     private readonly Button _checkAll = Theme.SecondaryButton("Check all");
     private readonly Button _uncheckAll = Theme.SecondaryButton("Uncheck all");
+    private readonly Button _keep = Theme.SecondaryButton("Keep, don't show again");
     private readonly Button _move = Theme.PrimaryButton("Move");
     private readonly Button[] _buttons;
     private readonly FolderBrowserDialog _dialog = new();
@@ -116,6 +118,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private readonly ContextMenuStrip _pictureMenu = new();
     private CancellationTokenSource? _cancellation;
     private bool _moving;
+    private bool _bulk; // many boxes are being set: the count is worked out once, at the end
     private bool _loading;
     private bool? _ffmpegFound;
     private string _root = "";
@@ -123,6 +126,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     private FindKind _kind;
     private bool _mixed;
     private HashSet<FindKind> _searchedKinds = [];
+    private int _keptCount;
     private List<FoundFile> _found = [];
     private Stopwatch? _stageClock;
     private ScanStage? _stage;
@@ -159,7 +163,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         root.Controls.Add(Theme.Line(Theme.Border));
-        _buttons = [_cancel, _newSearch, _checkAll, _uncheckAll, _move, _find];
+        _buttons = [_cancel, _newSearch, _checkAll, _uncheckAll, _keep, _move, _find];
         var footer = new TableLayoutPanel { ColumnCount = _buttons.Length + 1, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.Controls.Add(_status, 0, 0);
@@ -209,6 +213,9 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
 
         _files.TicksChanged += (_, _) => UpdateChecked();
+        _files.SelectionChanged += (_, _) => UpdateKeep();
+        _keep.Click += (_, _) => KeepSelected();
+        _showKept.LinkClicked += (_, _) => ShowKeptAgain();
         _distance.ValueChanged += (_, _) => Store(() => _settings.NearDuplicateMaxDistance = (int)_distance.Value);
         _difference.ValueChanged += (_, _) => Store(() => _settings.NearDuplicateMinDifferencePercent = (int)_difference.Value);
         _resetMatching.LinkClicked += (_, _) =>
@@ -402,7 +409,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         var summary = new Card();
         summary.AddRow(_resultTitle);
         summary.AddRow(_resultNotes);
-        _resultLinks.Controls.AddRange([_showLabel, _showAll, _showPictures, _showVideos, _openPictureReport, _openVideoReport, _openSimilar, _openLog]);
+        _resultLinks.Controls.AddRange([_showLabel, _showAll, _showPictures, _showVideos, _openPictureReport, _openVideoReport, _openSimilar, _openLog, _showKept]);
         summary.AddRow(_resultLinks);
         _results.Controls.Add(summary, 0, 0);
 
@@ -452,7 +459,10 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
                 }
             }
 
-            UpdateChecked();
+            if (!_bulk)
+            {
+                UpdateChecked();
+            }
         };
         _grid.KeyDown += (_, e) =>
         {
@@ -712,7 +722,9 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _grid.Columns[KeptColumn]!.Width = _grid.Columns[CopyColumn]!.Width = thumb + LogicalToDeviceUnits(12);
         _grid.RowTemplate.Height = thumb + LogicalToDeviceUnits(12);
         _found = [.. found.Found];
+        _keptCount = found.Kept;
         _files.Start(_found, _thumbnails);
+        _bulk = true; // ShowKind counts them below
         _grid.Rows.Clear();
         foreach (SimilarCandidate c in result.Candidates)
         {
@@ -738,6 +750,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             row.Cells[DetailsColumn].Value = Describe(c);
         }
 
+        _bulk = false;
         bool mixed = result.PictureCopies > 0 && result.VideoCopies > 0;
         _showAll.Text = $"All ({result.Candidates.Count})";
         _showPictures.Text = $"Pictures ({result.PictureCopies})";
@@ -807,9 +820,12 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         _openSimilar.Text = $"Open {LibrarySearch.FolderOf(kind)}";
         _openSimilar.Visible = Directory.Exists(Path.Combine(_root, LibrarySearch.FolderOf(kind)));
         _openLog.Visible = File.Exists(Path.Combine(_root, MoveLogName));
+        _showKept.Visible = _keptCount > 0 && kind is FindKind.Memes or FindKind.Doubtful;
         _resultLinks.Visible = true;
         _listCard.Visible = count > 0;
-        ShowButtons(count > 0 ? [_newSearch, _checkAll, _uncheckAll, _move] : [_newSearch]);
+        bool canKeep = kind is FindKind.Memes or FindKind.Doubtful;
+        ShowButtons(count == 0 ? [_newSearch] : canKeep ? [_newSearch, _checkAll, _uncheckAll, _keep, _move] : [_newSearch, _checkAll, _uncheckAll, _move]);
+        UpdateKeep();
         UpdateChecked();
         PreloadThumbnails();
     }
@@ -927,15 +943,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             return;
         }
 
-        foreach (DataGridViewRow row in _grid.Rows)
-        {
-            if (row.Visible)
-            {
-                row.Cells[MoveColumn].Value = value;
-            }
-        }
-
-        UpdateChecked();
+        SetBoxes(_grid.Rows.Cast<DataGridViewRow>().Where(r => r.Visible), MoveColumn, value);
     }
 
     /// <summary>
@@ -958,11 +966,26 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
     {
         List<DataGridViewRow> rows = [.. _grid.SelectedRows.Cast<DataGridViewRow>().Where(r => r.Visible && !r.Cells[column].ReadOnly)];
         _grid.EndEdit(); // a box being edited would keep showing its old value
-        bool value = !rows.All(r => r.Cells[column].Value is true);
-        foreach (DataGridViewRow row in rows)
+        SetBoxes(rows, column, !rows.All(r => r.Cells[column].Value is true));
+    }
+
+    /// <summary>Sets a box in many rows and counts once: counting after every box froze the window with a long list.</summary>
+    private void SetBoxes(IEnumerable<DataGridViewRow> rows, string column, bool value)
+    {
+        _bulk = true;
+        try
         {
-            row.Cells[column].Value = value;
+            foreach (DataGridViewRow row in rows)
+            {
+                row.Cells[column].Value = value;
+            }
         }
+        finally
+        {
+            _bulk = false;
+        }
+
+        UpdateChecked();
     }
 
     private List<DataGridViewRow> CheckedRows() =>
@@ -1086,6 +1109,46 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         }
     }
 
+    private void UpdateKeep() => _keep.Enabled = _files.SelectedRows.Count > 0 && !_moving;
+
+    /// <summary>Keeps the selected files where they are and stops showing them in searches of this folder.</summary>
+    private void KeepSelected()
+    {
+        List<FoundFile> files = _files.Selected;
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        if (!KeptFiles.Add(_root, files))
+        {
+            MessageBox.Show(FindForm(), $"The list of files to keep ({KeptFiles.FileName}) could not be saved in {_root}, so nothing was hidden.",
+                Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var hidden = files.Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _found.RemoveAll(f => hidden.Contains(f.Path));
+        _keptCount += files.Count;
+        ShowKind(_kind);
+        _status.Text = $"{Wording.Plural(files.Count, "file")} kept where {(files.Count == 1 ? "it is" : "they are")}. " +
+            "They will not show up in the next searches of this folder.";
+    }
+
+    private void ShowKeptAgain()
+    {
+        if (!KeptFiles.Clear(_root))
+        {
+            MessageBox.Show(FindForm(), $"The list of files to keep ({KeptFiles.FileName}) could not be emptied in {_root}.",
+                Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        _keptCount = 0;
+        _showKept.Visible = false;
+        _status.Text = "They will be in the next search.";
+    }
+
     /// <summary>
     /// The lists after some files moved: without them, and without the other copies of a kept file that moved, which have nothing
     /// left to be compared with. A file can be in more than one list.
@@ -1124,6 +1187,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         Cursor = moving ? Cursors.WaitCursor : Cursors.Default;
         _grid.Enabled = _files.Enabled = _tilesRow.Enabled = _checkAll.Enabled = _uncheckAll.Enabled = _newSearch.Enabled = !moving;
         _move.Enabled = !moving;
+        _keep.Enabled = !moving && _files.SelectedRows.Count > 0;
     }
 
     private static void ShowReportLink(LinkLabel link, string? path)

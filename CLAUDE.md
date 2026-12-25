@@ -137,6 +137,9 @@ earliest). It does not recurse into subdirectories.
   `ContentSearch.cs`: faces and text of every picture and WhatsApp video, cached in `_content-cache.tsv` (its first line has a
   version; facts are cached, never verdicts, so `Judge` can change). It leaves out the sort's screen-shape and low-resolution
   rules on purpose: measured on a real library, nearly all they caught was family photos.
+- `KeptFiles.cs` — "Keep, don't show again": memes and doubtful files the person selected to keep, in `_kept-files.tsv` in the
+  searched folder (path under it, size and time of change, so an edited or moved file shows again). The search leaves them out
+  and says how many; "Show the files I kept again" empties the list. A file of that name that is not ours is left alone.
 - `SetAside.cs` + `MoveLog.cs` — moves what that search found to its side folder and logs it to `_library-log.csv`, which gives
   Review folders the exact folder to put a file back in. A file (or an exact copy's kept file) that changed since the search
   is not moved. `MoveLog` is the shared "opened before the first move, a row that fails moves its file back" log, also used by
@@ -237,6 +240,8 @@ survives).
 - Nullable reference types and implicit usings are enabled — write idiomatic modern C#
   (file-scoped namespaces, target-typed `new`, collection expressions). Windows are built in code; there are
   no designer files.
+- Lists can hold thousands of rows. Fill a row's cells before adding it, and when ticking many boxes work out the count once
+  at the end (`SetBoxes`, `FoundGrid.Tick`): doing it per box is quadratic and froze the window.
 - Long-running work (`SortView.RunAsync`) runs off the UI thread via `Task.Run` — preserve
   that pattern for anything that touches the filesystem so the form doesn't freeze.
 - Add a test next to any change in the pipeline or date resolution. Pipeline tests run `MediaOrganizer.RunAsync` on

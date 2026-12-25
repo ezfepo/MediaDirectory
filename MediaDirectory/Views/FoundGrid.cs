@@ -14,6 +14,7 @@ internal sealed class FoundGrid : DataGridView
     private readonly HashSet<string> _ticked = new(StringComparer.OrdinalIgnoreCase);
     private ThumbnailLoader? _thumbnails;
     private bool _filling;
+    private bool _bulk;
 
     public FoundGrid()
     {
@@ -47,6 +48,9 @@ internal sealed class FoundGrid : DataGridView
 
     /// <summary>The ticked files of the kind shown.</summary>
     public List<FoundFile> Ticked => [.. Files.Where(f => _ticked.Contains(Key(f)))];
+
+    /// <summary>The files of the selected rows.</summary>
+    public List<FoundFile> Selected => [.. SelectedRows.Cast<DataGridViewRow>().Select(r => r.Tag).OfType<FoundFile>()];
 
     public IEnumerable<FoundFile> Files => Rows.Cast<DataGridViewRow>().Select(r => r.Tag).OfType<FoundFile>();
 
@@ -89,12 +93,25 @@ internal sealed class FoundGrid : DataGridView
         TicksChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    public void TickAll(bool value)
+    public void TickAll(bool value) => Tick(Rows.Cast<DataGridViewRow>(), value);
+
+    /// <summary>Ticks or unticks many rows and tells of it once: after every box, a long list froze the window.</summary>
+    private void Tick(IEnumerable<DataGridViewRow> rows, bool value)
     {
-        foreach (DataGridViewRow row in Rows)
+        _bulk = true;
+        try
         {
-            row.Cells[MoveColumn].Value = value;
+            foreach (DataGridViewRow row in rows)
+            {
+                row.Cells[MoveColumn].Value = value;
+            }
         }
+        finally
+        {
+            _bulk = false;
+        }
+
+        TicksChanged?.Invoke(this, EventArgs.Empty);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -103,11 +120,7 @@ internal sealed class FoundGrid : DataGridView
         {
             List<DataGridViewRow> rows = [.. SelectedRows.Cast<DataGridViewRow>()];
             EndEdit(); // a box being edited would keep showing its old value
-            bool value = !rows.All(r => r.Cells[MoveColumn].Value is true);
-            foreach (DataGridViewRow row in rows)
-            {
-                row.Cells[MoveColumn].Value = value;
-            }
+            Tick(rows, !rows.All(r => r.Cells[MoveColumn].Value is true));
 
             e.Handled = true;
             return;
@@ -153,7 +166,10 @@ internal sealed class FoundGrid : DataGridView
             _ticked.Remove(Key(file));
         }
 
-        TicksChanged?.Invoke(this, EventArgs.Empty);
+        if (!_bulk)
+        {
+            TicksChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     protected override void OnCellFormatting(DataGridViewCellFormattingEventArgs e)
