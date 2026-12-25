@@ -33,6 +33,9 @@ internal sealed record LibrarySearchResult(IReadOnlySet<FindKind> Kinds, NearDup
     /// <summary>WhatsApp videos could not be looked at: ffmpeg is missing.</summary>
     public bool VideosNotChecked { get; init; }
 
+    /// <summary>Memes and doubtful files left out because the person chose to keep them (<see cref="KeptFiles"/>).</summary>
+    public int Kept { get; init; }
+
     public int Count(FindKind kind) => kind == FindKind.LesserCopies ? Lesser.Candidates.Count : Found.Count(f => f.Kind == kind);
 }
 
@@ -87,9 +90,13 @@ internal static class LibrarySearch
         }
 
         ContentResult content = await ContentSearch.RunAsync(request.Copies.Root, request.Copies.Media, progress, token, createReader).ConfigureAwait(false);
-        found.AddRange(content.Found.Where(f => request.Kinds.Contains(f.Kind)));
+        KeptFiles kept = KeptFiles.Load(request.Copies.Root);
+        List<FoundFile> wanted = [.. content.Found.Where(f => request.Kinds.Contains(f.Kind))];
+        List<FoundFile> shown = [.. wanted.Where(f => !kept.Contains(f))];
+        found.AddRange(shown);
         return result with
         {
+            Kept = wanted.Count - shown.Count,
             ContentScanned = content.Scanned,
             ContentUnreadable = content.Unreadable,
             Stopped = content.Stopped,
@@ -164,6 +171,11 @@ internal static class LibrarySearch
         if (result.ClassifierUnavailable)
         {
             notes.Add("Text in pictures could not be looked at on this Windows install, so only the names were checked.");
+        }
+
+        if (result.Kept > 0)
+        {
+            notes.Add($"{Wording.Plural(result.Kept, "file")} you chose to keep {(result.Kept == 1 ? "is" : "are")} not shown.");
         }
 
         int unreadable = Math.Max(result.Lesser.Unreadable, result.ContentUnreadable); // the same files, mostly

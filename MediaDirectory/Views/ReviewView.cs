@@ -12,6 +12,7 @@ internal sealed class ReviewView : UserControl, IShortcutPage
     private const string CheckColumn = "Check";
     private const string ThumbColumn = "Thumb";
     private const string KeptColumn = "Kept";
+    private bool _checkingAll;
 
     private readonly AppSettings _settings;
     private readonly Action _save;
@@ -129,7 +130,13 @@ internal sealed class ReviewView : UserControl, IShortcutPage
                 _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
             }
         };
-        _grid.CellValueChanged += (_, _) => UpdateChecked();
+        _grid.CellValueChanged += (_, _) =>
+        {
+            if (!_checkingAll)
+            {
+                UpdateChecked();
+            }
+        };
         FileMenu.Attach(_grid, (row, column) => _grid.Rows[row].Tag is not ReviewRow r ? null
             : column >= 0 && _grid.Columns[column].Name == KeptColumn ? r.Kept // the original's own menu
             : r.Item.Path);
@@ -378,22 +385,27 @@ internal sealed class ReviewView : UserControl, IShortcutPage
             _ => _rows.Where(r => !r.Item.Reviewed && r.Item.Folder.Equals(key, StringComparison.OrdinalIgnoreCase)),
         };
         _grid.Rows.Clear();
-        foreach (ReviewRow row in shown)
-        {
-            DataGridViewRow line = _grid.Rows[_grid.Rows.Add()];
-            line.Cells[CheckColumn].Value = wasChecked.Contains(row.Item.Path);
-            line.Cells["File"].Value = row.Item.Name;
-            line.Cells["File"].ToolTipText = row.Item.Path;
-            line.Cells["Folder"].Value = Relative(Path.GetDirectoryName(row.Item.Path)!);
-            line.Cells["Why"].Value = row.Item.Reason;
-            line.Cells["Back"].Value = row.Target == "not known" ? row.Target : Relative(row.Target);
-            line.Tag = row;
-        }
+        // Filled before they are added, all at once: a row added and then filled tells of each value as a change and makes the
+        // grid measure its columns again, which froze the window with a few thousand files.
+        _grid.Rows.AddRange([.. shown.Select(row => CreateRow(row, wasChecked.Contains(row.Item.Path)))]);
 
         _listCard.Visible = true;
         UpdateChecked();
         // The pictures further down too, so that they are there when scrolling; then those of the other filters.
         _thumbnails?.Preload(shown.Concat(_rows).SelectMany(PicturesOf));
+    }
+
+    private DataGridViewRow CreateRow(ReviewRow row, bool isChecked)
+    {
+        var line = new DataGridViewRow { Height = _grid.RowTemplate.Height, Tag = row };
+        line.CreateCells(_grid);
+        line.Cells[_grid.Columns[CheckColumn]!.Index].Value = isChecked;
+        line.Cells[_grid.Columns["File"]!.Index].Value = row.Item.Name;
+        line.Cells[_grid.Columns["File"]!.Index].ToolTipText = row.Item.Path;
+        line.Cells[_grid.Columns["Folder"]!.Index].Value = Relative(Path.GetDirectoryName(row.Item.Path)!);
+        line.Cells[_grid.Columns["Why"]!.Index].Value = row.Item.Reason;
+        line.Cells[_grid.Columns["Back"]!.Index].Value = row.Target == "not known" ? row.Target : Relative(row.Target);
+        return line;
     }
 
     private static IEnumerable<(string Path, bool IsVideo)> PicturesOf(ReviewRow row)
@@ -444,11 +456,13 @@ internal sealed class ReviewView : UserControl, IShortcutPage
 
     private void SetShownChecked(bool value)
     {
+        _checkingAll = true; // the count once at the end, not after every box
         foreach (DataGridViewRow row in _grid.Rows)
         {
             row.Cells[CheckColumn].Value = value;
         }
 
+        _checkingAll = false;
         UpdateChecked();
     }
 

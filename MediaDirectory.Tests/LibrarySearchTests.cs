@@ -203,6 +203,44 @@ public sealed class LibrarySearchTests : IDisposable
     }
 
     [Fact]
+    public async Task Files_the_person_kept_stop_showing_until_they_change_or_are_shown_again()
+    {
+        string kept = _folder.Write("2024-01-01/IMG-20240101-WA0001.jpg", "flyer one");
+        _folder.Write("2024-01-01/IMG-20240101-WA0002.jpg", "flyer two");
+        var reader = new FakeReader();
+        LibrarySearchResult first = await Search(reader, FindKind.Memes);
+
+        Assert.True(KeptFiles.Add(_folder.Path, first.Found.Where(f => f.Path == kept)));
+        LibrarySearchResult second = await Search(reader, FindKind.Memes);
+
+        Assert.Equal(_folder.Combine("2024-01-01/IMG-20240101-WA0002.jpg"), Assert.Single(second.Found).Path);
+        Assert.Equal(1, second.Kept);
+        Assert.Contains(LibrarySearch.Notes(second), n => n.Contains("1 file you chose to keep is not shown"));
+
+        _folder.Write("2024-01-01/IMG-20240101-WA0001.jpg", "flyer one, edited"); // another size: looked at again
+        Assert.Equal(2, (await Search(reader, FindKind.Memes)).Found.Count);
+
+        _folder.Write("2024-01-01/IMG-20240101-WA0001.jpg", "flyer one");
+        File.SetLastWriteTimeUtc(kept, new DateTime(first.Found.First(f => f.Path == kept).Ticks, DateTimeKind.Utc));
+        Assert.Single((await Search(reader, FindKind.Memes)).Found);
+
+        Assert.True(KeptFiles.Clear(_folder.Path));
+        Assert.Equal(2, (await Search(reader, FindKind.Memes)).Found.Count);
+    }
+
+    [Fact]
+    public void A_list_of_kept_files_that_is_not_ours_is_never_written_over()
+    {
+        string path = _folder.Write(KeptFiles.FileName, "somebody else's notes");
+        var file = new FoundFile(FindKind.Memes, _folder.Combine("a.jpg"), 1, 1, "");
+
+        Assert.False(KeptFiles.Add(_folder.Path, [file]));
+        Assert.False(KeptFiles.Load(_folder.Path).Contains(file));
+        Assert.True(KeptFiles.Clear(_folder.Path));
+        Assert.Equal("somebody else's notes", File.ReadAllText(path));
+    }
+
+    [Fact]
     public async Task Without_ffmpeg_or_the_classifier_the_names_still_count_and_the_notes_say_so()
     {
         _folder.Write("2024-01-01/null-20240101-WA0001.mp4", "promotion");
