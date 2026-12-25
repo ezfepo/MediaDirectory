@@ -191,7 +191,7 @@ public sealed class LibrarySearchTests : IDisposable
         }
 
         using var stop = new CancellationTokenSource();
-        var reader = new FakeReader { AfterRead = n => { if (n == 5) { stop.Cancel(); } } };
+        var reader = new FakeReader { AfterRead = n => { if (n >= 5) { stop.Cancel(); } } }; // readers in parallel can step over 5
         LibrarySearchResult result = await Search(reader, stop.Token, FindKind.Memes);
         int read = reader.Read.Count;
 
