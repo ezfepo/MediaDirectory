@@ -212,7 +212,7 @@ internal static class ReviewFolders
 
     /// <summary>Moves each file to its <see cref="BackTarget"/>, never over a file that is already there.</summary>
     public static ReviewOutcome MoveBack(string root, IEnumerable<ReviewItem> items, bool groupByMonth,
-        CancellationToken token = default, Func<string, StreamWriter>? openLog = null)
+        CancellationToken token = default, Func<string, StreamWriter>? openLog = null, Action<int, int>? progress = null)
     {
         return Run(root, items, token, openLog, item =>
         {
@@ -227,13 +227,13 @@ internal static class ReviewFolders
             }
 
             return (target, null);
-        }, "back");
+        }, "back", progress);
     }
 
     /// <summary>Sends each file to the Recycle Bin, only where Windows keeps it there and, for a copy, while its original is there.</summary>
     public static ReviewOutcome MoveToRecycleBin(string root, IEnumerable<ReviewItem> items,
-        CancellationToken token = default, Func<string, StreamWriter>? openLog = null) =>
-        Run(root, items, token, openLog, item => WhyNotRecycle(item) is { } why ? (null, why) : ("", null), "recycled");
+        CancellationToken token = default, Func<string, StreamWriter>? openLog = null, Action<int, int>? progress = null) =>
+        Run(root, items, token, openLog, item => WhyNotRecycle(item) is { } why ? (null, why) : ("", null), "recycled", progress);
 
     /// <summary>
     /// Marks the files as reviewed ("Keep here"): they stay where they are and are not listed again, unless the Reviewed
@@ -292,7 +292,8 @@ internal static class ReviewFolders
     /// gives the target path ("" for the Recycle Bin) or why not. A move whose row cannot be written is undone and the run stops.
     /// </summary>
     private static ReviewOutcome Run(string root, IEnumerable<ReviewItem> items, CancellationToken token,
-        Func<string, StreamWriter>? openLog, Func<ReviewItem, (string? Target, string? WhyNot)> plan, string action)
+        Func<string, StreamWriter>? openLog, Func<ReviewItem, (string? Target, string? WhyNot)> plan, string action,
+        Action<int, int>? progress = null)
     {
         List<(ReviewItem, string)> notDone = [];
         List<ReviewItem> done = [];
@@ -308,6 +309,7 @@ internal static class ReviewFolders
             foreach (ReviewItem asked in listed)
             {
                 token.ThrowIfCancellationRequested();
+                progress?.Invoke(done.Count + notDone.Count, listed.Count); // files handled so far
                 if (!now.TryGetValue(asked.Path, out ReviewItem? item) || !File.Exists(item.Path))
                 {
                     notDone.Add((asked, "it is not there anymore"));

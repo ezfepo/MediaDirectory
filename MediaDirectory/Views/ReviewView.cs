@@ -61,6 +61,7 @@ internal sealed class ReviewView : UserControl, IShortcutPage
     private readonly Button _keep = Theme.SecondaryButton("Keep here");
     private readonly Button _back = Theme.SecondaryButton("Back to day folder");
     private readonly FolderBrowserDialog _dialog = new();
+    private readonly ThinProgressBar _bar = new() { AccessibleName = "Progress", Visible = false };
 
     private List<ReviewRow> _rows = [];
     private string? _filter; // a folder name, "Reviewed", or null for all not reviewed
@@ -155,6 +156,7 @@ internal sealed class ReviewView : UserControl, IShortcutPage
         root.Controls.Add(_goSort);
         _goSort.LinkClicked += (_, _) => GoTo?.Invoke(this, "sort");
 
+        root.Controls.Add(_bar);
         root.Controls.Add(Theme.Line(Theme.Border));
         Button[] buttons = [_explorer, _recycle, _keep, _back];
         var footer = new TableLayoutPanel { ColumnCount = buttons.Length + 1, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
@@ -535,7 +537,28 @@ internal sealed class ReviewView : UserControl, IShortcutPage
 
         _busy = true;
         Cursor = Cursors.WaitCursor;
+        SetLocked(true);
         UpdateChecked();
+        string noun = action switch { ReviewAction.Recycle => "Moving to the Recycle Bin", ReviewAction.Back => "Moving back", _ => "Keeping" };
+        _bar.Maximum = Math.Max(1, items.Count);
+        _bar.Value = 0;
+        _bar.Visible = true;
+        _status.Text = $"{noun}: 0 of {items.Count}...";
+        DateTime started = DateTime.UtcNow;
+        Action<int, int> progress = (done, total) => BeginInvoke(() =>
+        {
+            if (!_busy)
+            {
+                return; // a late report after the action ended
+            }
+
+            _bar.Value = done;
+            _gate.Report((double)done / Math.Max(1, total));
+            string left = ProgressEstimate.Remaining(done, total, DateTime.UtcNow - started) is { } r
+                ? ", " + ProgressEstimate.DescribeRemaining(r)
+                : "";
+            _status.Text = $"{noun}: {done} of {total}{left}";
+        });
         string root = _root;
         bool byMonth = _settings.GroupByMonth;
         ReviewFolders.OwnerWindow = FindForm()?.Handle ?? IntPtr.Zero; // a question from Windows shows over this window
@@ -544,8 +567,8 @@ internal sealed class ReviewView : UserControl, IShortcutPage
             await (_thumbnails?.PauseAsync() ?? Task.CompletedTask); // a file being read cannot be moved
             ReviewOutcome outcome = await Task.Run(() => action switch
             {
-                ReviewAction.Back => ReviewFolders.MoveBack(root, items, byMonth),
-                ReviewAction.Recycle => ReviewFolders.MoveToRecycleBin(root, items),
+                ReviewAction.Back => ReviewFolders.MoveBack(root, items, byMonth, progress: progress),
+                ReviewAction.Recycle => ReviewFolders.MoveToRecycleBin(root, items, progress: progress),
                 _ => ReviewFolders.KeepHere(items),
             });
             _result = ReviewFolders.Describe(outcome, action switch
@@ -564,11 +587,22 @@ internal sealed class ReviewView : UserControl, IShortcutPage
         finally
         {
             _busy = false;
+            _bar.Visible = false;
+            SetLocked(false);
             Cursor = Cursors.Default;
             _thumbnails?.Resume();
         }
 
         await LookAsync(keepResult: true);
+    }
+
+    /// <summary>While files are moving the list cannot be changed: no ticking, no filters, no other folder.</summary>
+    private void SetLocked(bool locked)
+    {
+        _grid.ReadOnly = locked;
+        _checkAll.Enabled = _uncheckAll.Enabled = !locked;
+        _filters.Enabled = !locked;
+        _folder.Enabled = _browse.Enabled = !locked;
     }
 
     private void UpdateAcceptButton()
