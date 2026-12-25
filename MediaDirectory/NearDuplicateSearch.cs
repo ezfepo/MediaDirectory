@@ -132,6 +132,13 @@ internal static class NearDuplicateSearch
     {
         HashSet<string> keepers = Keepers(asked);
         string text = $"Move {Wording.Plural(asked.Count + keepers.Count, "file")} to {Path.Combine(root, SimilarFinder.SimilarFolder)}? Nothing is deleted.";
+        int reviewed = asked.Count(a => a.IsReviewedCopy);
+        if (reviewed > 0)
+        {
+            text += Environment.NewLine + Environment.NewLine +
+                (reviewed == 1 ? "1 of them is in a reviewed day folder." : $"{reviewed} of them are in reviewed day folders.");
+        }
+
         if (keepers.Count == 0)
         {
             return text;

@@ -77,12 +77,6 @@ internal static class VideoSimilarity
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (SimilarityRules.IsInReviewedFolder(video.Path))
-            {
-                keepers.Add(video);
-                continue;
-            }
-
             VideoMatch? best = null;
             foreach (VideoEntry keeper in keepers)
             {
@@ -98,13 +92,15 @@ internal static class VideoSimilarity
                 }
             }
 
-            if (best is null)
-            {
-                keepers.Add(video);
-            }
-            else
+            if (best is not null)
             {
                 matches.Add(best);
+            }
+
+            // A reviewed video is listed as a copy but stays a keeper.
+            if (best is null || SimilarityRules.IsInReviewedFolder(video.Path))
+            {
+                keepers.Add(video);
             }
         }
 
@@ -195,7 +191,7 @@ internal static class VideoSimilarity
         List<VideoMatch> matches = FindCopies(entries, options.MaxDistance, options.MinDifference, token);
 
         (int moved, int failed) = options.MoveCopies
-            ? SimilarFinder.MoveCopies(root, matches.Select(SimilarCandidate.From), progress, token)
+            ? SimilarFinder.MoveCopies(root, matches.Select(SimilarCandidate.From).Where(c => !c.IsReviewedCopy), progress, token)
             : (0, 0);
 
         return new VideoSimilarSummary(entries.Count, unreadable, matches, moved, failed);

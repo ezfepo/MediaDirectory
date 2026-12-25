@@ -124,7 +124,7 @@ earliest). It does not recurse into subdirectories.
   9x8 hash grid below `ImageHash.FlatContrast`: pocket shots, blank pages, whose hashes are all zeros).
   Copies go to `_similar` (never deleted) with `_similar-log.csv`; without the move option only `_similar-report.csv` is written.
   The log is opened before the first move: if it cannot be written (open in Excel) nothing moves; a row that fails moves its file back.
-  Folders starting with `_` are skipped. Files in reviewed day folders (`yyyy-MM-dd <description>`) are always kept, never moved.
+  Folders starting with `_` are skipped. Files in reviewed day folders (`yyyy-MM-dd <description>`) are never moved on their own, but a lesser copy there is still listed (`SimilarCandidate.IsReviewedCopy`: unticked on the page, skipped by Check all and by the headless move; ticking it sets `MoveReviewed` and it goes to `_similar` like any copy) and the file stays a keeper for the others.
   The search only scans and writes the reports; moving happens after the review on the page (thumbnails side by side, untick to keep;
   thumbnails load in the background, videos show a frame taken by ffmpeg through the `VideoSimilarity.FfmpegOutput` seam).
   Videos (`VideoSimilarity.cs`, `VideoFingerprint.cs`, Videos/Both on the page / `--similar-videos`): ffmpeg extracts 3 gray 72x72 frames (cache with its own version line)

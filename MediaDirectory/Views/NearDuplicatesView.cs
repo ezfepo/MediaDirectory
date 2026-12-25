@@ -348,7 +348,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         folderCard.AddRow(folderRow);
         folderCard.AddRow(Theme.MutedLabel(
             "Its subfolders are searched too, except those starting with _. Files in reviewed day folders " +
-            "(a description after the date) are always kept.", Theme.Small));
+            "(a description after the date) are listed unticked.", Theme.Small));
         _setup.Controls.Add(folderCard);
 
         var kinds = new Card();
@@ -730,8 +730,9 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         {
             DataGridViewRow row = _grid.Rows[_grid.Rows.Add()];
             row.Tag = c; // before the boxes: ticking one reads it
-            row.Cells[MoveColumn].Value = true;
-            if (SimilarityRules.IsInReviewedFolder(c.KeeperPath))
+            row.Cells[MoveColumn].Value = !c.IsReviewedCopy; // a reviewed folder's file only moves when the person ticks it
+
+            if (c.IsReviewedCopy || SimilarityRules.IsInReviewedFolder(c.KeeperPath))
             {
                 // A text of its own: the column's empty value is an unticked box, which a text cell cannot show.
                 row.Cells[MoveBothColumn] = new DataGridViewTextBoxCell
@@ -740,7 +741,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
                     Value = "—",
                     Style = { Alignment = DataGridViewContentAlignment.MiddleCenter, NullValue = "" },
                 };
-                row.Cells[MoveBothColumn].ReadOnly = true;
+                row.Cells[MoveBothColumn].ReadOnly = true; // only once it is in a row
             }
             else
             {
@@ -865,7 +866,8 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
         $"       {c.KeeperWidth}x{c.KeeperHeight}, {Wording.FileSize(c.KeeperSize)}" +
         (SimilarityRules.IsInReviewedFolder(c.KeeperPath) ? ", always kept (reviewed day folder)" : ""),
         $"Copy:  {Relative(c.CopyPath)}",
-        $"       {c.CopyWidth}x{c.CopyHeight}, {Wording.FileSize(c.CopySize)}",
+        $"       {c.CopyWidth}x{c.CopyHeight}, {Wording.FileSize(c.CopySize)}" +
+        (c.IsReviewedCopy ? ", in a reviewed day folder" : ""),
         $"Difference: {c.Distance} of 64" + (c.IsVideo ? " (worst of 3 frames)" : ""));
 
     private string Relative(string path) => Path.GetRelativePath(_root, path);
@@ -943,7 +945,7 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
             return;
         }
 
-        SetBoxes(_grid.Rows.Cast<DataGridViewRow>().Where(r => r.Visible), MoveColumn, value);
+        SetBoxes(_grid.Rows.Cast<DataGridViewRow>().Where(r => r.Visible && !(value && ((SimilarCandidate)r.Tag!).IsReviewedCopy)), MoveColumn, value);
     }
 
     /// <summary>
@@ -1018,7 +1020,11 @@ internal sealed class NearDuplicatesView : UserControl, IShortcutPage
 
     /// <summary>What a row asks for: its copy, and the kept file when that is ticked too.</summary>
     private static SimilarCandidate Asked(DataGridViewRow row) =>
-        (SimilarCandidate)row.Tag! with { MoveKeeper = row.Cells[MoveBothColumn].Value is true };
+        (SimilarCandidate)row.Tag! with
+        {
+            MoveKeeper = row.Cells[MoveBothColumn].Value is true,
+            MoveReviewed = row.Cells[MoveColumn].Value is true,
+        };
 
     private async Task MoveCheckedAsync()
     {
